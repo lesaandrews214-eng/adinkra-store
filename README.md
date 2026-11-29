@@ -8,8 +8,8 @@ Node 18+ web service. Storefront at `/`, shop dashboard at `/dashboard.html`.
 3. Deploy on Render as a Web Service with a persistent disk; set `DB_PATH` (for example `/var/data/db.json`). Product photos are stored beside it.
 
 ## Running the platform (no code)
-- **You (platform admin):** sign in at `/dashboard.html` with the admin key. Create a shop for each owner (name, email, temporary password), set delivery fees and the free-delivery level, set the platform payout account, and pay out platform earnings.
-- **Shop owners:** sign in with email and password. Add, edit, hide and delete products, upload photos, change stock, see paid orders with delivery address, move each order through Packed, Dispatched and Delivered, and set the payout account their sales are paid into.
+- **You (platform admin):** sign in at `/dashboard.html` with the admin key. Create a shop for each owner (name, email, temporary password), set delivery fees and the free-delivery level, configure the platform Eganow wallet destination, and transfer platform funds through Eganow.
+- **Shop owners:** sign in with email and password. Add, edit, hide and delete products, upload photos, change stock, see paid orders with delivery address, move each order through Packed, Dispatched and Delivered, and configure the Eganow wallet destination for their sales.
 - Stock is reserved when a customer starts paying and released if the payment fails or expires. Sold-out items show as sold out.
 - `PLATFORM_FEE_PERCENT` is kept by the platform; set `AUTO_SETTLE=true` to pay shops automatically after each successful payment.
 

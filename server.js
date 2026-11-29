@@ -44,7 +44,8 @@ let pc = { v: null, exp: 0 };
 async function partners() {
   if (pc.v && Date.now() < pc.exp) return pc.v;
   const r = await eg('/api/partners/search', { countryCode: E.COUNTRY_CODE, languageId: E.LANGUAGE_ID });
-  if (!r.ok || !Array.isArray(r.data)) throw new Error('Could not load payment partners');
+  if (!r.ok) throw new Error('Payment partner lookup failed (HTTP ' + r.status + ')');
+  if (!Array.isArray(r.data)) throw new Error('Payment partner lookup returned an unexpected response');
   pc = { v: r.data, exp: Date.now() + 6e5 };
   return pc.v;
 }
@@ -79,14 +80,14 @@ async function reconcile(rec) {
 
 // ---- Settlement: collection balance -> payout balance -> tenant / platform account
 async function payTo(owner, amount, narration) {
-  const a = db.accounts[owner]; if (!a) throw new Error('No payout account set for ' + owner);
+  const a = db.accounts[owner]; if (!a) throw new Error('No Eganow wallet destination set for ' + owner);
   const t = await eg('/api/transactions/collection-to-payout', { narration, TransactionAmount: amount, countryCode: E.COUNTRY_CODE, languageId: E.LANGUAGE_ID });
-  if (!t.ok || !t.data.isSuccess) throw new Error('Internal transfer failed');
+  if (!t.ok || !t.data.isSuccess) throw new Error('Eganow wallet transfer failed');
   const id = crypto.randomUUID();
   db.records[id] = { type: 'payout', id, owner, amount, status: 'PENDING', createdAt: Date.now() }; save();
   const p = await eg('/api/transactions/payout', { paypartnerCode: a.paypartnerCode, amount, accountNoOrCardNoOrMSISDN: a.accountNo, accountName: a.accountName,
     transactionId: id, narration, transCurrencyIso: E.CURRENCY, expiryDateMonth: 0, expiryDateYear: 0, cvv: '', languageId: E.LANGUAGE_ID, callback: pub + '/api/callback/eganow' });
-  if (!p.ok) { db.records[id].status = 'FAILED'; save(); throw new Error('Payout request rejected'); }
+  if (!p.ok) { db.records[id].status = 'FAILED'; save(); throw new Error('Eganow transfer request rejected'); }
   return id;
 }
 async function settle(rec) {
@@ -196,12 +197,15 @@ app.post('/api/owner/login', (req, res) => {
 app.get('/api/owner/me', auth, (req, res) => res.json({ admin: req.who.t === '*', shop: req.who.t === '*' ? 'Platform admin' : db.tenants[req.who.t]?.name, currency: E.CURRENCY, account: mask(ownerKey(req)) }));
 
 // payout account (name enquiry for mobile money, exact name for banks)
-app.get('/api/owner/partners', auth, async (_q, res) => { try { res.json((await partners()).filter(p => ['MOMO', 'BANK'].includes(p.transType))); } catch (e) { res.status(502).json({ error: e.message }); } });
+app.get('/api/owner/partners', auth, async (_q, res) => {
+  try { res.json((await partners()).filter(p => ['MOMO', 'BANK'].includes(p.transType))); }
+  catch (e) { console.error('Eganow partner lookup failed:', e.message); res.status(502).json({ error: e.message }); }
+});
 app.put('/api/owner/account', auth, async (req, res) => {
   try {
     const { paypartnerCode, accountNo, accountName } = req.body;
     const p = (await partners()).find(x => x.paypartnerCode === paypartnerCode && ['MOMO', 'BANK'].includes(x.transType));
-    if (!p || !accountNo) throw new Error('Choose a payout network and enter the account number.');
+    if (!p || !accountNo) throw new Error('Choose an Eganow network and enter the wallet or bank account number.');
     let name = accountName;
     if (p.transType === 'MOMO') {
       const k = await eg('/api/vas/kyc', { paypartnerCode, accountNoOrCardNoOrMSISDN: accountNo, languageId: E.LANGUAGE_ID, countryCode: E.COUNTRY_CODE });
