@@ -1,4 +1,7 @@
 import express from 'express';
+import multer from 'multer';
+import { parse as parseCsv } from 'csv-parse/sync';
+import { readSheet } from 'read-excel-file/node';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -361,15 +364,121 @@ app.put('/api/owner/account', auth, async (req, res) => {
 const fields = b => {
   const name = String(b.name || '').trim().slice(0, 80), price = money(Number(b.price)), stock = Math.floor(Number(b.stock));
   if (!name || !(price > 0) || !(stock >= 0)) throw new Error('Enter a name, a price above 0 and a stock number.');
-  return { name, cat: String(b.cat || 'General').trim().slice(0, 40) || 'General', price, stock, tag: String(b.tag || '').trim().slice(0, 20), emoji: String(b.emoji || '🛍️').slice(0, 8), active: b.active !== false };
+  return { name, sku: String(b.sku || '').trim().slice(0, 40), cat: String(b.cat || 'General').trim().slice(0, 40) || 'General', price, stock, tag: String(b.tag || '').trim().slice(0, 20), emoji: String(b.emoji || '🛍️').slice(0, 8), active: b.active !== false };
 };
+const skuKey = sku => String(sku || '').trim().toLocaleLowerCase('en');
+function assertUniqueSku(tenantId, sku, excludeId) {
+  const key = skuKey(sku);
+  if (key && Object.values(db.products).some(p => p.tenantId === tenantId && p.id !== excludeId && skuKey(p.sku) === key)) {
+    throw new Error('That SKU is already used by another product in your shop.');
+  }
+}
+const productUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }).single('file');
+const receiveProductUpload = (req, res, next) => productUpload(req, res, e => {
+  if (!e) return next();
+  const error = e instanceof multer.MulterError && e.code === 'LIMIT_FILE_SIZE'
+    ? 'Upload files must be 5 MB or smaller.'
+    : 'Upload one CSV or XLSX file.';
+  res.status(400).json({ error });
+});
 app.get('/api/owner/products', auth, own, (req, res) => res.json(Object.values(db.products).filter(p => p.tenantId === req.who.t)));
 app.post('/api/owner/products', auth, own, (req, res) => {
-  try { const id = 'p' + crypto.randomBytes(4).toString('hex'); db.products[id] = { id, tenantId: req.who.t, color: palette[Math.floor(Math.random() * palette.length)], image: '', images: [], ...fields(req.body) }; save(); res.json(db.products[id]); } catch (e) { bad(res, e); }
+  try { const data = fields(req.body); assertUniqueSku(req.who.t, data.sku); const id = 'p' + crypto.randomBytes(4).toString('hex'); db.products[id] = { id, tenantId: req.who.t, color: palette[Math.floor(Math.random() * palette.length)], image: '', images: [], ...data }; save(); res.json(db.products[id]); } catch (e) { bad(res, e); }
 });
 app.put('/api/owner/products/:id', auth, own, (req, res) => {
   const p = db.products[req.params.id]; if (!p || p.tenantId !== req.who.t) return res.sendStatus(404);
-  try { Object.assign(p, fields({ ...p, ...req.body })); save(); res.json(p); } catch (e) { bad(res, e); }
+  try { const data = fields({ ...p, ...req.body }); assertUniqueSku(req.who.t, data.sku, p.id); Object.assign(p, data); save(); res.json(p); } catch (e) { bad(res, e); }
+});
+app.post('/api/owner/products/import', auth, own, receiveProductUpload, async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'Choose a CSV or XLSX file to upload. PDF files are not supported.' });
+  const ext = path.extname(req.file.originalname).toLowerCase();
+  if (ext === '.pdf') return res.status(400).json({ error: 'PDF files are not supported. Convert the product list to CSV or XLSX and upload again.' });
+  if (!['.csv', '.xlsx'].includes(ext)) return res.status(400).json({ error: 'Upload a CSV or XLSX file.' });
+  try {
+    const rows = ext === '.csv'
+      ? parseCsv(req.file.buffer.toString('utf8'), { bom: true, skip_empty_lines: true, trim: true })
+      : await readSheet(req.file.buffer);
+    if (rows.length < 2) throw new Error('The spreadsheet must contain a header row and at least one product row.');
+    if (rows.length > 2001) throw new Error('Upload no more than 2,000 product rows at a time.');
+    const columns = new Map([
+      ['id', 'id'], ['productid', 'id'], ['sku', 'sku'], ['name', 'name'],
+      ['category', 'cat'], ['cat', 'cat'], ['price', 'price'], ['stock', 'stock'],
+      ['badge', 'tag'], ['tag', 'tag'], ['active', 'active'], ['emoji', 'emoji']
+    ]);
+    const headerNames = rows[0].map(value => String(value ?? '').trim());
+    const headers = headerNames.map(name => {
+      if (!name) return null;
+      const key = columns.get(name.toLowerCase().replace(/[\s_-]+/g, ''));
+      if (!key) throw new Error(`Unsupported product column "${name}".`);
+      return key;
+    });
+    if (!headers.includes('id') && !headers.includes('sku')) throw new Error('Include an id or sku column to identify products to update.');
+    const editable = headers.filter(key => key && key !== 'id' && key !== 'sku');
+    if (!editable.length && !(headers.includes('id') && headers.includes('sku'))) throw new Error('Include at least one product field to update, such as name, price or stock.');
+    const seenHeaders = new Set();
+    for (const header of headers.filter(Boolean)) {
+      if (seenHeaders.has(header)) throw new Error('The file contains duplicate product columns.');
+      seenHeaders.add(header);
+    }
+
+    const owned = Object.values(db.products).filter(p => p.tenantId === req.who.t);
+    const updates = new Map();
+    for (let index = 1; index < rows.length; index++) {
+      const row = rows[index];
+      if (row.every(value => String(value ?? '').trim() === '')) continue;
+      const values = {};
+      headers.forEach((key, column) => { if (key) values[key] = row[column]; });
+      const id = String(values.id ?? '').trim(), sku = String(values.sku ?? '').trim();
+      if (!id && !sku) throw new Error(`Row ${index + 1}: provide a product id or sku.`);
+      let product;
+      if (id) {
+        product = db.products[id];
+        if (!product || product.tenantId !== req.who.t) throw new Error(`Row ${index + 1}: product id was not found in your shop.`);
+        if (sku) {
+          const skuMatch = owned.find(p => skuKey(p.sku) === skuKey(sku));
+          if (skuMatch && skuMatch.id !== product.id) throw new Error(`Row ${index + 1}: the id and sku refer to different products.`);
+        }
+      } else {
+        product = owned.find(p => skuKey(p.sku) === skuKey(sku));
+        if (!product) throw new Error(`Row ${index + 1}: SKU was not found in your shop.`);
+      }
+      if (updates.has(product.id)) throw new Error(`Row ${index + 1}: this product appears more than once in the upload.`);
+
+      const patch = {};
+      for (const key of ['name', 'sku', 'cat', 'tag', 'emoji']) {
+        const value = values[key];
+        if (value !== undefined && String(value).trim() !== '') patch[key] = String(value).trim();
+      }
+      for (const key of ['price', 'stock']) {
+        const value = values[key];
+        if (value !== undefined && String(value).trim() !== '') {
+          const number = Number(value);
+          if (!Number.isFinite(number) || (key === 'price' && number <= 0) || (key === 'stock' && (!Number.isInteger(number) || number < 0))) {
+            throw new Error(`Row ${index + 1}: ${key} must be ${key === 'price' ? 'a number greater than 0' : 'a whole number of 0 or more'}.`);
+          }
+          patch[key] = number;
+        }
+      }
+      if (values.active !== undefined && String(values.active).trim() !== '') {
+        const active = String(values.active).trim().toLowerCase();
+        if (!['true', 'false', 'yes', 'no', '1', '0'].includes(active)) throw new Error(`Row ${index + 1}: active must be true/false, yes/no or 1/0.`);
+        patch.active = ['true', 'yes', '1'].includes(active);
+      }
+      if (!Object.keys(patch).length) throw new Error(`Row ${index + 1}: include at least one non-empty product field to update.`);
+      updates.set(product.id, fields({ ...product, ...patch }));
+    }
+    if (!updates.size) throw new Error('No product rows were found to update.');
+
+    const finalSkus = new Set();
+    for (const product of owned) {
+      const sku = skuKey(updates.get(product.id)?.sku ?? product.sku);
+      if (sku && finalSkus.has(sku)) throw new Error('The upload would create duplicate SKUs in your shop.');
+      if (sku) finalSkus.add(sku);
+    }
+    for (const [id, data] of updates) Object.assign(db.products[id], data);
+    save();
+    res.json({ updated: updates.size });
+  } catch (e) { bad(res, e); }
 });
 app.delete('/api/owner/products/:id', auth, own, (req, res) => {
   const p = db.products[req.params.id]; if (!p || p.tenantId !== req.who.t) return res.sendStatus(404);
