@@ -35,15 +35,15 @@ window.addEventListener('localechange',()=>{document.documentElement.lang=I.loca
 async function api(p,o={}){
   const r=await fetch('/api/owner'+p,{method:o.method||'GET',headers:{'Content-Type':'application/json',Authorization:'Bearer '+T},body:o.body?JSON.stringify(o.body):undefined});
   const j=await r.json().catch(()=>({}));
-  if(r.status===401&&T){sessionStorage.removeItem('t');T='';boot()}
+  if(r.status===401&&T){sessionStorage.removeItem('t');T='';ME=null;tab='';boot()}
   if(!r.ok&&r.status!==202)throw new Error(j.error||'Something went wrong. Please try again.');return j}
-function out(){sessionStorage.removeItem('t');T='';ME=null;boot()}
+function out(){sessionStorage.removeItem('t');T='';ME=null;tab='';boot()}
 async function boot(){if(!T)return login();try{ME=await api('/me');tab=tab||(ME.admin?'shops':'products');shell()}catch(e){}}
 function login(adm){
   $('#app').innerHTML=`<div class="box">${localeControl()}<h1>${t('dashboard')}</h1><form id="f">${adm?'<label>Admin key<input id="k" type="password" required></label>':'<label>Email<input id="e" type="email" required autocomplete="username"></label><label>Password<input id="p" type="password" required autocomplete="current-password"></label>'}<p class="err" id="m" role="alert"></p><button class="b">${t('signIn')}</button></form><p><a href="#" id="sw">${adm?'Shop owner sign in':'Platform admin sign in'}</a></p></div>`;
   bindLocale();
   $('#sw').onclick=e=>{e.preventDefault();login(!adm)};
-  $('#f').onsubmit=async e=>{e.preventDefault();try{const j=await api('/login',{method:'POST',body:adm?{adminKey:$('#k').value}:{email:$('#e').value,password:$('#p').value}});T=j.token;sessionStorage.setItem('t',T);boot()}catch(x){$('#m').textContent=x.message}}}
+  $('#f').onsubmit=async e=>{e.preventDefault();try{const j=await api('/login',{method:'POST',body:adm?{adminKey:$('#k').value}:{email:$('#e').value,password:$('#p').value}});T=j.token;tab='';sessionStorage.setItem('t',T);boot()}catch(x){$('#m').textContent=x.message}}}
 function shell(){
   const tabs=ME.admin?[['shops','Shops'],['settings','Delivery & Eganow'],['account','Platform Eganow wallet']]:[['products','Products'],['orders','Orders'],['account','Eganow wallet']];
   $('#app').innerHTML=`<header><b>${h(ME.shop)}</b><nav>${tabs.map(([k,l])=>`<button class="t" aria-pressed="${k==tab}" data-t="${k}">${l}</button>`).join('')}</nav>${localeControl()}<button class="g" id="lo">${t('signOut')}</button></header><div id="v"></div>`;
