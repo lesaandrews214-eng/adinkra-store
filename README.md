@@ -3,7 +3,7 @@
 Node 18+ web service. Storefront at `/`, shop dashboard at `/dashboard.html`.
 
 ## Setup (once)
-1. Copy `.env.example` to `.env`, fill every value (production Eganow credentials, a long random `SESSION_SECRET`, an `ADMIN_API_KEY` only you know).
+1. Copy `.env.example` to `.env` and set every value. Set `EGANOW_BASE_URL` to the production API base Eganow provided for your account; this app does not supply a default API host or credentials. Do not use the documentation sandbox URL or sandbox credentials for live payments. Set `COUNTRY_CODE` and `LANGUAGE_ID` to the values required by your Eganow account; language codes are sent lowercase. Use a long random `SESSION_SECRET` and a private `ADMIN_API_KEY`.
 2. `npm install && node --env-file=.env server.js`
 3. Deploy on Render as a Web Service with a persistent disk; set `DB_PATH` (for example `/var/data/db.json`). Product photos are stored beside it.
 
@@ -38,3 +38,5 @@ Open `http://127.0.0.1:3000/` for the storefront and `http://127.0.0.1:3000/dash
 Deploy this repository as a Docker service so Railway builds the `Dockerfile`. Add a Railway Volume to the service with mount path `/app/data`, then set `DB_PATH=/app/data/db.json` in the service variables. The volume preserves the database and uploaded product photos across deployments.
 
 Set the remaining required variables in Railway's service variables. Set `PUBLIC_URL` to the public HTTPS domain Railway assigns to the service, without a trailing slash. Do not put credentials in `.env.example` or commit a real `.env` file.
+
+For payments, enter only the production Eganow base URL and credentials issued for your merchant account in Railway's private service variables. The API host and credentials are read from environment variables; never place them in source code or commit them.

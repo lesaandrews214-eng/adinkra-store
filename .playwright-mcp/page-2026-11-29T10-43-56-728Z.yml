@@ -1,0 +1,43 @@
+- generic [ref=e2]:
+  - banner [ref=e51]:
+    - generic [ref=e52]: Platform admin
+    - navigation [ref=e53]:
+      - button "Shops" [ref=e54] [cursor=pointer]
+      - button "Delivery & Eganow" [pressed] [ref=e55] [cursor=pointer]
+      - button "Platform Eganow wallet" [ref=e56] [cursor=pointer]
+    - button "Sign out" [ref=e57] [cursor=pointer]
+  - generic [ref=e58]:
+    - heading "Delivery" [level=2] [ref=e59]
+    - generic [ref=e60]:
+      - generic [ref=e61]:
+        - generic [ref=e63]:
+          - text: Option name
+          - textbox "Option name" [ref=e64]: Accra same day
+        - generic [ref=e66]:
+          - text: Fee (TST)
+          - spinbutton "Fee (TST)" [ref=e67]: "25"
+        - generic [ref=e69]:
+          - text: Note (optional)
+          - textbox "Note (optional)" [ref=e70]
+      - generic [ref=e71]:
+        - generic [ref=e73]:
+          - text: Option name
+          - textbox "Option name" [ref=e74]: Other regions
+        - generic [ref=e76]:
+          - text: Fee (TST)
+          - spinbutton "Fee (TST)" [ref=e77]: "45"
+        - generic [ref=e79]:
+          - text: Note (optional)
+          - textbox "Note (optional)" [ref=e80]: 2 to 4 days
+      - generic [ref=e81]:
+        - text: Free delivery when the order reaches (TST)
+        - spinbutton "Free delivery when the order reaches (TST)" [ref=e82]: "800"
+      - alert [ref=e83]
+      - button "Save delivery" [ref=e84] [cursor=pointer]
+    - heading "Transfer platform funds through Eganow" [level=2] [ref=e85]
+    - generic [ref=e86]:
+      - generic [ref=e87]:
+        - text: Amount (TST)
+        - spinbutton "Amount (TST)" [ref=e88]
+      - alert [ref=e89]
+      - button "Request Eganow transfer" [ref=e90] [cursor=pointer]

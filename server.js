@@ -6,9 +6,17 @@ import { fileURLToPath } from 'node:url';
 
 const E = process.env, dir = path.dirname(fileURLToPath(import.meta.url));
 const need = ['EGANOW_BASE_URL','EGANOW_USERNAME','EGANOW_PASSWORD','EGANOW_X_AUTH','COUNTRY_CODE','CURRENCY','LANGUAGE_ID','PUBLIC_URL','ADMIN_API_KEY', 'SESSION_SECRET'];
-const missing = need.filter(k => !E[k]);
+const missing = need.filter(k => !String(E[k] || '').trim());
 if (missing.length) { console.error('Missing environment variables: ' + missing.join(', ')); process.exit(1); }
-const base = E.EGANOW_BASE_URL.replace(/\/$/, ''), pub = E.PUBLIC_URL.replace(/\/$/, ''), fee = Number(E.PLATFORM_FEE_PERCENT || 0);
+const base = E.EGANOW_BASE_URL.trim().replace(/\/+$/, ''), pub = E.PUBLIC_URL.trim().replace(/\/+$/, ''), fee = Number(E.PLATFORM_FEE_PERCENT || 0);
+try {
+  const providerUrl = new URL(base);
+  if (!['http:', 'https:'].includes(providerUrl.protocol)) throw new Error();
+} catch {
+  console.error('EGANOW_BASE_URL must be a valid HTTP(S) API base URL configured for your account.');
+  process.exit(1);
+}
+const countryCode = E.COUNTRY_CODE.trim(), languageId = E.LANGUAGE_ID.trim().toLowerCase();
 const cat = JSON.parse(fs.readFileSync(path.join(dir, 'catalog.json'), 'utf8'));
 const DB = E.DB_PATH || './data/db.json', FINAL = ['SUCCESSFUL', 'FAILED', 'EXPIRED', 'CANCELLED'];
 let db = { records: {}, accounts: {} };
@@ -24,26 +32,67 @@ if (!Object.keys(db.products).length && !Object.keys(db.tenants).length) { // fi
 function restock(rec) { for (const l of rec.lines || []) if (db.products[l.id]) db.products[l.id].stock += l.qty; rec.restocked = true; }
 
 // ---- Eganow client: token (cached, 1h expiry) + Bearer + x-Auth on every call
-let tok = { v: null, exp: 0 };
+class EganowError extends Error {
+  constructor(message, { status, uncertain = false } = {}) {
+    super(message);
+    this.name = 'EganowError';
+    this.status = status;
+    this.uncertain = uncertain;
+  }
+}
+const requestTimeout = 20000;
+async function providerFetch(url, options = {}) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), requestTimeout);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (e) {
+    const message = e.name === 'AbortError' ? 'Eganow request timed out' : 'Could not connect to Eganow';
+    throw new EganowError(message, { uncertain: options.method === 'POST' });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+const jsonResponse = async r => {
+  const text = await r.text();
+  if (!text) return {};
+  try { return JSON.parse(text); }
+  catch { throw new EganowError('Eganow returned an invalid response (HTTP ' + r.status + ')', { status: r.status }); }
+};
+const txStatus = d => String(d.transactionStatus ?? d.transactionstatus ?? '').toUpperCase();
+let tok = { v: null, exp: 0 }, tokenFlight = null;
 async function token(force) {
   if (!force && tok.v && Date.now() < tok.exp) return tok.v;
-  const basic = Buffer.from(E.EGANOW_USERNAME + ':' + E.EGANOW_PASSWORD).toString('base64');
-  const r = await fetch(base + '/api/auth/token', { headers: { 'x-Auth': E.EGANOW_X_AUTH, Authorization: 'Basic ' + basic } });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok || !j.isSuccess) throw new Error('Payment provider authentication failed (' + r.status + ')');
-  tok = { v: j.developerJwtToken, exp: Date.now() + 55 * 60e3 };
-  return tok.v;
+  if (tokenFlight) return tokenFlight;
+  tokenFlight = (async () => {
+    const basic = Buffer.from(E.EGANOW_USERNAME + ':' + E.EGANOW_PASSWORD).toString('base64');
+    const r = await providerFetch(base + '/api/auth/token', {
+      headers: { 'x-Auth': E.EGANOW_X_AUTH, Authorization: 'Basic ' + basic, Accept: 'application/json' }
+    });
+    const j = await jsonResponse(r);
+    if (!r.ok || j.isSuccess !== true || typeof j.developerJwtToken !== 'string' || !j.developerJwtToken) {
+      throw new EganowError('Eganow authentication failed (HTTP ' + r.status + ')', { status: r.status });
+    }
+    tok = { v: j.developerJwtToken, exp: Date.now() + 55 * 60e3 };
+    return tok.v;
+  })();
+  try { return await tokenFlight; }
+  finally { tokenFlight = null; }
 }
 async function eg(p, body, method = 'POST', retry = true) {
-  const r = await fetch(base + p, { method, body: body ? JSON.stringify(body) : undefined,
-    headers: { 'Content-Type': 'application/json', 'x-Auth': E.EGANOW_X_AUTH, Authorization: 'Bearer ' + await token() } });
+  const r = await providerFetch(base + p, { method, body: body ? JSON.stringify(body) : undefined,
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'x-Auth': E.EGANOW_X_AUTH, Authorization: 'Bearer ' + await token() } });
   if (r.status === 401 && retry) { await token(true); return eg(p, body, method, false); }
-  return { ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) };
+  try { return { ok: r.ok, status: r.status, data: await jsonResponse(r) }; }
+  catch (e) {
+    if (e instanceof EganowError) e.uncertain = method === 'POST';
+    throw e;
+  }
 }
 let pc = { v: null, exp: 0 };
 async function partners() {
   if (pc.v && Date.now() < pc.exp) return pc.v;
-  const r = await eg('/api/partners/search', { countryCode: E.COUNTRY_CODE, languageId: E.LANGUAGE_ID });
+  const r = await eg('/api/partners/search', { countryCode, languageId });
   if (!r.ok) throw new Error('Payment partner lookup failed (HTTP ' + r.status + ')');
   if (!Array.isArray(r.data)) throw new Error('Payment partner lookup returned an unexpected response');
   pc = { v: r.data, exp: Date.now() + 6e5 };
@@ -70,24 +119,83 @@ function price(items, ship) {
 // ---- Status reconciliation: never trust a callback body, always re-check with the status API
 async function reconcile(rec) {
   if (FINAL.includes(rec.status)) return;
+  if (rec.type === 'payout' && rec.stage === 'COLLECTION_TO_PAYOUT') return;
   rec.last = Date.now();
-  const r = await eg('/api/transactions/status', { transactionId: rec.id, languageId: E.LANGUAGE_ID });
-  const s = String(r.data.transactionstatus || '').toUpperCase();
+  const r = await eg('/api/transactions/status', { transactionId: rec.id, languageId });
+  const s = txStatus(r.data);
   if (r.ok && s) { rec.status = s; rec.reason = r.data.reason || r.data.explanation || rec.reason; save(); }
+  if (rec.type === 'payout' && rec.orderId && FINAL.includes(rec.status)) {
+    const order = db.records[rec.orderId];
+    if (order) { refreshSettlement(order); save(); }
+  }
   if (rec.type === 'order' && ['FAILED', 'EXPIRED', 'CANCELLED'].includes(rec.status) && !rec.restocked) { restock(rec); save(); }
   if (rec.type === 'order' && rec.status === 'SUCCESSFUL' && E.AUTO_SETTLE === 'true' && !rec.settled) await settle(rec);
 }
 
 // ---- Settlement: collection balance -> payout balance -> tenant / platform account
-async function payTo(owner, amount, narration) {
+function refreshSettlement(rec) {
+  const statuses = Object.values(rec.payouts || {}).map(id => db.records[id]?.status || 'SUBMISSION_UNKNOWN');
+  rec.settled = !statuses.length || statuses.every(s => s === 'SUCCESSFUL') ? 'DONE'
+    : statuses.some(s => s === 'FAILED') ? 'FAILED' : 'PENDING';
+}
+async function payTo(owner, amount, narration, order) {
   const a = db.accounts[owner]; if (!a) throw new Error('No Eganow wallet destination set for ' + owner);
-  const t = await eg('/api/transactions/collection-to-payout', { narration, TransactionAmount: amount, countryCode: E.COUNTRY_CODE, languageId: E.LANGUAGE_ID });
-  if (!t.ok || !t.data.isSuccess) throw new Error('Eganow wallet transfer failed');
+  const outstanding = Object.values(db.records).find(r => r.type === 'payout' && r.owner === owner && !FINAL.includes(r.status));
+  if (outstanding) throw new Error('A previous Eganow wallet transfer is still being confirmed. Check its status before requesting another.');
   const id = crypto.randomUUID();
-  db.records[id] = { type: 'payout', id, owner, amount, status: 'PENDING', createdAt: Date.now() }; save();
-  const p = await eg('/api/transactions/payout', { paypartnerCode: a.paypartnerCode, amount, accountNoOrCardNoOrMSISDN: a.accountNo, accountName: a.accountName,
-    transactionId: id, narration, transCurrencyIso: E.CURRENCY, expiryDateMonth: 0, expiryDateYear: 0, cvv: '', languageId: E.LANGUAGE_ID, callback: pub + '/api/callback/eganow' });
-  if (!p.ok) { db.records[id].status = 'FAILED'; save(); throw new Error('Eganow transfer request rejected'); }
+  db.records[id] = { type: 'payout', id, owner, amount, status: 'PENDING', stage: 'COLLECTION_TO_PAYOUT', orderId: order?.id || null, createdAt: Date.now() };
+  const payoutKey = owner.startsWith('tenant:') ? owner.slice('tenant:'.length) : owner;
+  if (order) order.payouts[payoutKey] = id;
+  save();
+  let t;
+  try {
+    t = await eg('/api/transactions/collection-to-payout', { narration, TransactionAmount: amount, countryCode, languageId });
+  } catch (e) {
+    if (e instanceof EganowError && e.uncertain) {
+      db.records[id].status = 'SUBMISSION_UNKNOWN'; save();
+      e.transactionId = id;
+    } else {
+      db.records[id].status = 'FAILED'; save();
+    }
+    throw e;
+  }
+  const transferStatus = String(t.data.messageSuccessfulOrFailed || '').toUpperCase();
+  if ((!t.ok && t.status >= 500) || (t.data.isSuccess === true && !['SUCCESSFUL', 'FAILED'].includes(transferStatus))) {
+    db.records[id].status = 'SUBMISSION_UNKNOWN'; save();
+    const e = new EganowError('Eganow could not confirm the collection-to-payout transfer status.', { status: t.status, uncertain: true });
+    e.transactionId = id;
+    throw e;
+  }
+  if (!t.ok || t.data.isSuccess !== true || transferStatus !== 'SUCCESSFUL') {
+    db.records[id].status = 'FAILED'; save();
+    throw new EganowError('Eganow collection-to-payout transfer failed (HTTP ' + t.status + ')', { status: t.status });
+  }
+  db.records[id].stage = 'PAYOUT'; save();
+  let p;
+  try {
+    p = await eg('/api/transactions/payout', { paypartnerCode: a.paypartnerCode, amount, accountNoOrCardNoOrMSISDN: a.accountNo, accountName: a.accountName,
+      transactionId: id, narration, transCurrencyIso: E.CURRENCY, expiryDateMonth: 0, expiryDateYear: 0, cvv: '', languageId, callback: pub + '/api/callback/eganow' });
+  } catch (e) {
+    if (e instanceof EganowError && e.uncertain) {
+      db.records[id].status = 'SUBMISSION_UNKNOWN';
+      save();
+      e.transactionId = id;
+    } else { db.records[id].status = 'FAILED'; save(); }
+    throw e;
+  }
+  const status = txStatus(p.data);
+  if ((!p.ok && p.status >= 500) || (p.data.isSuccess !== true && p.data.isSuccess !== false && !status)) {
+    db.records[id].status = 'SUBMISSION_UNKNOWN'; save();
+    const e = new EganowError('Eganow could not confirm the payout request status.', { status: p.status, uncertain: true });
+    e.transactionId = id;
+    throw e;
+  }
+  if (!p.ok || p.data.isSuccess === false || status === 'FAILED') {
+    db.records[id].status = 'FAILED'; save();
+    throw new EganowError('Eganow transfer request rejected (HTTP ' + p.status + ')', { status: p.status });
+  }
+  db.records[id].status = status || 'PENDING'; db.records[id].ref = p.data.eganowReferenceNo || null; save();
+  if (order) refreshSettlement(order);
   return id;
 }
 async function settle(rec) {
@@ -95,10 +203,14 @@ async function settle(rec) {
   try {
     for (const [t, amt] of Object.entries(rec.byTenant)) {
       const share = money(amt * (100 - fee) / 100);
-      if (!rec.payouts[t] && share > 0) rec.payouts[t] = await payTo('tenant:' + t, share, 'Order ' + rec.id.slice(0, 8));
+      if (!rec.payouts[t] && share > 0) await payTo('tenant:' + t, share, 'Order ' + rec.id.slice(0, 8), rec);
     }
-    rec.settled = 'DONE';
-  } catch (e) { rec.settled = 'FAILED'; rec.settleError = e.message; }
+    refreshSettlement(rec);
+  } catch (e) {
+    if (Object.keys(rec.payouts).length) refreshSettlement(rec);
+    else rec.settled = 'FAILED';
+    rec.settleError = e.message;
+  }
   save();
 }
 
@@ -108,7 +220,7 @@ app.use('/uploads', express.static(UP));
 app.use(express.static(path.join(dir, 'public')));
 
 app.get('/api/catalog', async (_q, res) => {
-  const products = Object.values(db.products).filter(p => p.active).map(({ id, name, cat, price, stock, emoji, color, tag, image }) => ({ id, name, cat, price, stock, emoji, color, tag, image }));
+  const products = Object.values(db.products).filter(p => p.active).map(({ id, name, cat, price, stock, emoji, color, tag, image, images }) => ({ id, name, cat, price, stock, emoji, color, tag, image, images: Array.isArray(images) && images.length ? images : image ? [image] : [] }));
   let availablePartners = [];
   let paymentProviderAvailable = true;
   try {
@@ -132,13 +244,28 @@ app.post('/api/checkout', async (req, res) => {
       paypartnerCode: pay.paypartnerCode, amount: pr.total, accountNoOrCardNoOrMSISDN: isCard ? pay.cardNumber : pay.msisdn,
       accountName: isCard ? pay.cardName : customer.name, transactionId: id, narration: 'Order ' + id.slice(0, 8), transCurrencyIso: E.CURRENCY,
       expiryDateMonth: isCard ? Number(pay.expMonth) : 0, expiryDateYear: isCard ? Number(pay.expYear) : 0, cvv: isCard ? String(pay.cvv) : '',
-      languageId: E.LANGUAGE_ID, callback: pub + '/api/callback/eganow' });
-    if (!r.ok) { rec.status = 'FAILED'; restock(rec); save(); return res.status(402).json({ error: 'The payment provider rejected this payment. Check your details and try again.' }); }
-    rec.status = String(r.data.transactionStatus || 'PENDING').toUpperCase(); rec.ref = r.data.eganowReferenceNo; save();
-    res.json({ orderId: id, status: rec.status, redirectHtml: r.data.redirectHtml });
+      languageId, callback: pub + '/api/callback/eganow' });
+    const status = txStatus(r.data);
+    if (!r.ok && r.status >= 500) {
+      rec.status = 'PENDING'; rec.reason = 'Eganow is confirming whether the collection was accepted.';
+      save();
+      return res.status(202).json({ orderId: id, status: rec.status });
+    }
+    if (!r.ok || r.data.isSuccess === false || ['FAILED', 'EXPIRED', 'CANCELLED'].includes(status)) {
+      rec.status = status || 'FAILED'; rec.reason = r.data.message || 'Eganow rejected the collection request.';
+      restock(rec); save();
+      return res.status(402).json({ error: 'Eganow could not start this collection. Check the payment details and try again.' });
+    }
+    rec.status = status || 'PENDING'; rec.ref = r.data.eganowReferenceNo || null; save();
+    res.json({ orderId: id, status: rec.status, redirectHtml: r.data.redirectHtml || r.data.redirectUrl || null });
   } catch (e) {
-    if (rec && !rec.ref && !rec.restocked) { rec.status = 'FAILED'; restock(rec); save(); }
-    res.status(400).json({ error: e.message });
+    if (rec && e instanceof EganowError && e.uncertain) {
+      rec.status = 'PENDING'; rec.reason = 'Payment status is being confirmed.';
+      save();
+      return res.status(202).json({ orderId: rec.id, status: rec.status });
+    }
+    if (rec && !FINAL.includes(rec.status) && !rec.restocked) { rec.status = 'FAILED'; restock(rec); save(); }
+    res.status(e instanceof EganowError ? 502 : 400).json({ error: e.message });
   }
 });
 
@@ -163,11 +290,20 @@ app.post('/api/admin/settle/:orderId', admin, async (req, res) => {
   const rec = db.records[req.params.orderId];
   if (!rec || rec.type !== 'order' || rec.status !== 'SUCCESSFUL') return res.status(400).json({ error: 'Order not found or not paid' });
   if (rec.settled === 'IN_PROGRESS') return res.status(409).json({ error: 'Settlement already running' });
-  delete rec.settled; await settle(rec); res.json({ settled: rec.settled, error: rec.settleError || null });
+  delete rec.settled; await settle(rec);
+  res.status(rec.settled === 'PENDING' ? 202 : rec.settled === 'FAILED' ? 502 : 200)
+    .json({ settled: rec.settled, error: rec.settleError || null });
 });
 app.post('/api/admin/payout/platform', admin, async (req, res) => {
-  try { const amt = money(Number(req.body.amount)); if (!(amt > 0)) throw new Error('Invalid amount'); res.json({ payoutId: await payTo('platform', amt, 'Platform settlement') }); }
-  catch (e) { res.status(400).json({ error: e.message }); }
+  try {
+    const amt = money(Number(req.body.amount)); if (!(amt > 0)) throw new Error('Invalid amount');
+    const payoutId = await payTo('platform', amt, 'Platform settlement');
+    res.json({ payoutId, status: db.records[payoutId].status });
+  }
+  catch (e) {
+    if (e instanceof EganowError && e.uncertain) return res.status(202).json({ payoutId: e.transactionId || null, status: 'SUBMISSION_UNKNOWN', error: e.message });
+    res.status(e instanceof EganowError ? 502 : 400).json({ error: e.message });
+  }
 });
 
 // ---- Shop owner / platform dashboard API (no code needed to run a shop)
@@ -208,7 +344,7 @@ app.put('/api/owner/account', auth, async (req, res) => {
     if (!p || !accountNo) throw new Error('Choose an Eganow network and enter the wallet or bank account number.');
     let name = accountName;
     if (p.transType === 'MOMO') {
-      const k = await eg('/api/vas/kyc', { paypartnerCode, accountNoOrCardNoOrMSISDN: accountNo, languageId: E.LANGUAGE_ID, countryCode: E.COUNTRY_CODE });
+      const k = await eg('/api/vas/kyc', { paypartnerCode, accountNoOrCardNoOrMSISDN: accountNo, languageId, countryCode });
       if (!k.ok || !k.data.isSuccess) throw new Error('We could not verify that wallet number.');
       name = k.data.accountName;
     }
@@ -226,7 +362,7 @@ const fields = b => {
 };
 app.get('/api/owner/products', auth, own, (req, res) => res.json(Object.values(db.products).filter(p => p.tenantId === req.who.t)));
 app.post('/api/owner/products', auth, own, (req, res) => {
-  try { const id = 'p' + crypto.randomBytes(4).toString('hex'); db.products[id] = { id, tenantId: req.who.t, color: palette[Math.floor(Math.random() * palette.length)], image: '', ...fields(req.body) }; save(); res.json(db.products[id]); } catch (e) { bad(res, e); }
+  try { const id = 'p' + crypto.randomBytes(4).toString('hex'); db.products[id] = { id, tenantId: req.who.t, color: palette[Math.floor(Math.random() * palette.length)], image: '', images: [], ...fields(req.body) }; save(); res.json(db.products[id]); } catch (e) { bad(res, e); }
 });
 app.put('/api/owner/products/:id', auth, own, (req, res) => {
   const p = db.products[req.params.id]; if (!p || p.tenantId !== req.who.t) return res.sendStatus(404);
@@ -234,18 +370,34 @@ app.put('/api/owner/products/:id', auth, own, (req, res) => {
 });
 app.delete('/api/owner/products/:id', auth, own, (req, res) => {
   const p = db.products[req.params.id]; if (!p || p.tenantId !== req.who.t) return res.sendStatus(404);
-  if (p.image) fs.rm(path.join(UP, path.basename(p.image)), () => {});
+  for (const image of [...new Set([...(Array.isArray(p.images) ? p.images : []), p.image].filter(Boolean))]) fs.rm(path.join(UP, path.basename(image)), () => {});
   delete db.products[p.id]; save(); res.json({ ok: true });
 });
-app.post('/api/owner/products/:id/image', auth, own, express.json({ limit: '3mb' }), (req, res) => {
+app.post('/api/owner/products/:id/image', auth, own, express.json({ limit: '24mb' }), (req, res) => {
   const p = db.products[req.params.id]; if (!p || p.tenantId !== req.who.t) return res.sendStatus(404);
-  const m = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(req.body.dataUrl || ''));
-  if (!m) return res.status(400).json({ error: 'Use a PNG, JPG or WebP photo.' });
-  const buf = Buffer.from(m[2], 'base64'); if (buf.length > 2e6) return res.status(400).json({ error: 'Photo is too large (max 2 MB).' });
+  const dataUrls = Array.isArray(req.body.dataUrls) ? req.body.dataUrls : [req.body.dataUrl];
+  if (!dataUrls.length || dataUrls.length > 8) return res.status(400).json({ error: 'Choose between 1 and 8 product photos.' });
+  const uploads = [];
+  for (const dataUrl of dataUrls) {
+    const m = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
+    if (!m) return res.status(400).json({ error: 'Use PNG, JPG or WebP photos.' });
+    const buf = Buffer.from(m[2], 'base64'); if (buf.length > 2e6) return res.status(400).json({ error: 'Each photo must be 2 MB or smaller.' });
+    uploads.push({ ext: m[1] === 'jpeg' ? 'jpg' : m[1], buf });
+  }
   fs.mkdirSync(UP, { recursive: true });
-  const f = `${p.id}-${Date.now()}.${m[1] === 'jpeg' ? 'jpg' : m[1]}`; fs.writeFileSync(path.join(UP, f), buf);
-  if (p.image) fs.rm(path.join(UP, path.basename(p.image)), () => {});
-  p.image = '/uploads/' + f; save(); res.json(p);
+  const files = uploads.map(({ ext, buf }) => ({ path: `${p.id}-${crypto.randomBytes(6).toString('hex')}.${ext}`, buf }));
+  try { for (const file of files) fs.writeFileSync(path.join(UP, file.path), file.buf); }
+  catch (e) {
+    for (const file of files) fs.rm(path.join(UP, file.path), () => {});
+    console.error('Product photo save failed:', e.message);
+    return res.status(500).json({ error: 'Could not save product photos. Please try again.' });
+  }
+  const oldImages = [...new Set([...(Array.isArray(p.images) ? p.images : []), p.image].filter(Boolean))];
+  p.images = files.map(file => '/uploads/' + file.path);
+  p.image = p.images[0];
+  save();
+  for (const image of oldImages) fs.rm(path.join(UP, path.basename(image)), () => {});
+  res.json(p);
 });
 
 // paid orders and delivery progress
@@ -282,7 +434,21 @@ app.put('/api/owner/settings', auth, adminOnly, (req, res) => {
   } catch (e) { bad(res, e); }
 });
 app.post('/api/owner/payout', auth, adminOnly, async (req, res) => {
-  try { const amt = money(Number(req.body.amount)); if (!(amt > 0)) throw new Error('Enter an amount above 0.'); await payTo('platform', amt, 'Platform settlement'); res.json({ ok: true }); } catch (e) { bad(res, e); }
+  try {
+    const amt = money(Number(req.body.amount)); if (!(amt > 0)) throw new Error('Enter an amount above 0.');
+    const payoutId = await payTo('platform', amt, 'Platform settlement');
+    res.json({ payoutId, status: db.records[payoutId].status });
+  }
+  catch (e) {
+    if (e instanceof EganowError && e.uncertain) return res.status(202).json({ payoutId: e.transactionId || null, status: 'SUBMISSION_UNKNOWN', error: e.message });
+    res.status(e instanceof EganowError ? 502 : 400).json({ error: e.message });
+  }
+});
+app.get('/api/owner/payout/:id', auth, adminOnly, async (req, res) => {
+  const rec = db.records[req.params.id];
+  if (!rec || rec.type !== 'payout' || rec.owner !== 'platform') return res.sendStatus(404);
+  if (!FINAL.includes(rec.status)) await reconcile(rec).catch(() => {});
+  res.json({ payoutId: rec.id, status: rec.status, stage: rec.stage, reason: rec.reason || null });
 });
 
 app.listen(process.env.PORT || 3000, () => console.log('Store running'));

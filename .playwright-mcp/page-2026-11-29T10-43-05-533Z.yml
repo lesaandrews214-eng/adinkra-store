@@ -1,0 +1,14 @@
+- generic [ref=e3]:
+  - heading "Shop dashboard" [level=1] [ref=e4]
+  - generic [ref=e5]:
+    - generic [ref=e6]:
+      - text: Email
+      - textbox "Email" [ref=e7]
+    - generic [ref=e8]:
+      - text: Password
+      - textbox "Password" [ref=e9]
+    - alert [ref=e10]
+    - button "Sign in" [ref=e11] [cursor=pointer]
+  - paragraph [ref=e12]:
+    - link "Platform admin sign in" [ref=e13] [cursor=pointer]:
+      - /url: "#"

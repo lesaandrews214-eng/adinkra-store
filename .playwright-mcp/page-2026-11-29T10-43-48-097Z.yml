@@ -1,0 +1,34 @@
+- generic [ref=e2]:
+  - banner [ref=e23]:
+    - generic [ref=e24]: Platform admin
+    - navigation [ref=e25]:
+      - button "Shops" [pressed] [ref=e26] [cursor=pointer]
+      - button "Delivery & Eganow" [ref=e27] [cursor=pointer]
+      - button "Platform Eganow wallet" [ref=e28] [cursor=pointer]
+    - button "Sign out" [ref=e29] [cursor=pointer]
+  - generic [ref=e30]:
+    - heading "Shops" [level=2] [ref=e31]
+    - paragraph [ref=e32]:
+      - text: Each owner signs in at
+      - link "/dashboard.html" [ref=e33] [cursor=pointer]:
+        - /url: /dashboard.html
+      - text: using the email and temporary password you create here, then opens Products to update listings and stock. Active products from all shops appear together in the shared storefront.
+    - paragraph
+    - generic [ref=e34]:
+      - generic [ref=e35]:
+        - generic [ref=e37]:
+          - text: Shop name
+          - textbox "Shop name" [ref=e38]
+        - generic [ref=e40]:
+          - text: Owner email
+          - textbox "Owner email" [ref=e41]
+        - generic [ref=e43]:
+          - text: Temporary password (8+ characters)
+          - textbox "Temporary password (8+ characters)" [ref=e44]
+      - generic [ref=e45]:
+        - checkbox "Assign the starter demo products to this shop" [ref=e46]
+        - text: Assign the starter demo products to this shop
+      - paragraph [ref=e47]: "Optional: this assigns the existing demo inventory to this shop. New products added by an owner are already assigned to their shop."
+      - alert [ref=e48]
+      - button "Create shop" [ref=e49] [cursor=pointer]
+    - paragraph [ref=e50]: No shops yet.

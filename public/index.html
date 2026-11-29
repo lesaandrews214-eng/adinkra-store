@@ -49,9 +49,38 @@ section{padding:64px 5vw}
 .pic i{position:absolute;top:10px;left:10px;font:600 12px "Instrument Sans",sans-serif;background:var(--bg);color:var(--ink);border-radius:99px;padding:3px 10px}
 .info{padding:14px 16px 16px;display:flex;flex-direction:column;gap:4px;flex:1}
 .info h3{font-size:18px}.info small{color:var(--muted)}
+.product-open{display:block;width:100%;padding:0;border:0;background:none;color:inherit;text-align:left}
+.product-open:focus-visible{outline-offset:-4px}
+.product-open .pic{width:100%}
+.product-name{display:inline-block;padding:0;border:0;background:none;color:inherit;text-align:left;font:inherit;font-weight:600;cursor:pointer}
+.product-name:hover{text-decoration:underline;text-underline-offset:3px}
 .row{display:flex;justify-content:space-between;align-items:center;margin-top:auto;padding-top:10px}
 .price{font-weight:600;font-size:18px}
 .add{background:var(--gold);color:#16130f;border:0;border-radius:9px;min-height:44px;padding:8px 14px;font-weight:600}
+dialog#product-dialog{width:min(900px,calc(100% - 32px));max-width:none;max-height:min(90dvh,820px);padding:0;border:1px solid var(--line);border-radius:18px;background:var(--surface);color:var(--ink);box-shadow:0 24px 80px rgba(0,0,0,.28);overflow:auto}
+dialog#product-dialog::backdrop{background:rgba(12,10,8,.64)}
+.detail-top{display:flex;align-items:center;justify-content:space-between;min-height:60px;padding:8px 14px 8px 24px;border-bottom:1px solid var(--line)}
+.detail-top span{font-size:13px;font-weight:600;color:var(--muted)}
+.detail-layout{display:grid;grid-template-columns:1.05fr 1fr;gap:clamp(20px,4vw,48px);padding:clamp(20px,4vw,40px);align-items:center}
+.detail-art,.detail-gallery{aspect-ratio:1;border-radius:12px;overflow:hidden;position:relative}
+.detail-art{display:grid;place-items:center;font-size:clamp(72px,12vw,140px)}
+.detail-art img{width:100%;height:100%;object-fit:cover}
+.gallery-track{display:flex;width:100%;height:100%;overflow-x:auto;overscroll-behavior-x:contain;scroll-snap-type:x mandatory;scroll-behavior:smooth;scrollbar-width:thin;scrollbar-color:var(--muted) var(--line)}
+.gallery-photo{flex:0 0 100%;width:100%;height:100%;object-fit:cover;scroll-snap-align:start}
+.gallery-nav{position:absolute;top:50%;transform:translateY(-50%);width:44px;height:44px;border:1px solid var(--line);border-radius:50%;background:var(--surface);color:var(--ink);font-size:22px;box-shadow:0 3px 14px rgba(0,0,0,.2)}
+.gallery-nav.prev{left:12px}.gallery-nav.next{right:12px}
+.gallery-nav:disabled{opacity:.5;cursor:not-allowed}
+.gallery-count{position:absolute;right:12px;bottom:12px;padding:4px 10px;border:1px solid var(--line);border-radius:99px;background:var(--bg);color:var(--ink);font-size:13px;font-weight:600}
+.detail-info h2{font-size:clamp(28px,4vw,42px);letter-spacing:-.025em;margin:8px 0 12px}
+.detail-info .category{color:var(--muted);font-size:14px}
+.detail-price{display:block;margin:20px 0 10px;font-size:24px;font-weight:600}
+.detail-stock{color:var(--muted);font-size:14px}
+.detail-qty{display:flex;align-items:center;gap:12px;margin:22px 0}
+.detail-qty span{margin-right:auto;font-weight:600}
+.detail-qty button{width:44px;height:44px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font-size:20px}
+.detail-qty button:disabled,.detail-add:disabled{opacity:.5;cursor:not-allowed}
+.detail-add{width:100%;min-height:50px;border:0;border-radius:9px;background:var(--gold);color:#16130f;font-weight:700}
+.detail-status{min-height:24px;margin:10px 0 0;color:var(--ink);font-size:14px}
 .story{background:var(--green);color:#fff;display:grid;grid-template-columns:1fr 1fr;gap:5vw}
 .story h2{font-size:clamp(30px,4vw,52px)}
 .story p{color:#d6e5de;max-width:52ch}
@@ -89,6 +118,8 @@ input,select{width:100%;min-height:48px;padding:11px 12px;border-radius:9px;bord
 .track span.a{border-color:var(--gold);color:var(--ink);font-weight:600}
 .note{font-size:12px;color:var(--muted);margin-top:10px}
 @media(max-width:760px){.hero,.story{grid-template-columns:1fr}.weave{aspect-ratio:16/10}.trust{grid-template-columns:1fr 1fr}nav{display:none}}
+@media(max-width:600px){dialog#product-dialog{width:calc(100% - 20px);max-height:calc(100dvh - 20px);border-radius:14px}.detail-layout{grid-template-columns:1fr;gap:20px;padding:18px}.detail-art{max-height:38dvh}.detail-info h2{font-size:30px}.detail-price{margin:14px 0 6px}}
+@media(prefers-reduced-motion:reduce){.gallery-track{scroll-behavior:auto}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
 .tds{width:100%;height:480px;border:0;background:#fff;border-radius:10px}
 .info h3,.item b,.done h2,.done p{overflow-wrap:anywhere}
@@ -143,8 +174,10 @@ input,select{width:100%;min-height:48px;padding:11px 12px;border-radius:9px;bord
   <div class="df" id="foot"></div>
 </aside>
 
+<dialog id="product-dialog" aria-label="Product details"></dialog>
+
 <script>
-let P=[],CFG={partners:[],delivery:{},freeOver:0,currency:""};
+let P=[],CFG={partners:[],delivery:{},freeOver:0,currency:""},detailId=null,detailQty=1;
 const $=s=>document.querySelector(s),fmt=n=>CFG.currency+" "+n.toLocaleString("en-GH");
 let cart={},cat="All",view="cart",method="momo",ship="accra";
 let drawerOpener=null;
@@ -152,11 +185,42 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const escAttr=esc;
 const safeColor=c=>/^#[0-9a-f]{6}$/i.test(String(c||""))?c:"#0e3b2e";
 const safeImage=i=>/^\/uploads\/[A-Za-z0-9._-]+$/.test(String(i||""))?i:"";
+const productImages=p=>{const images=Array.isArray(p.images)?p.images.map(safeImage).filter(Boolean):[];const image=safeImage(p.image);return images.length?images:(image?[image]:[])};
 try{cart=JSON.parse(localStorage.getItem("cart")||"{}")}catch(e){}
 const save=()=>{try{localStorage.setItem("cart",JSON.stringify(cart))}catch(e){}};
 const tile=c=>`background:linear-gradient(135deg,${safeColor(c)}33,${safeColor(c)}88)`;
 function chips(){const cs=["All",...new Set(P.map(p=>p.cat))];$("#chips").innerHTML=cs.map(c=>`<button class="chip" aria-pressed="${c==cat}" data-c="${escAttr(c)}">${esc(c)}</button>`).join("")}
-function grid(){$("#grid").innerHTML=P.filter(p=>cat=="All"||p.cat==cat).map(p=>{const image=safeImage(p.image);return `<article class="card"><div class="pic" style="${tile(p.color)}">${p.tag?`<i>${esc(p.tag)}</i>`:""}${image?`<img src="${escAttr(image)}" alt="${escAttr(p.name)}" loading="lazy">`:`<span aria-hidden="true">${esc(p.emoji)}</span>`}</div><div class="info"><h3>${esc(p.name)}</h3><small>${esc(p.cat)}</small><div class="row"><span class="price">${fmt(p.price)}</span>${p.stock>0?`<button class="add" data-a="${escAttr(p.id)}">Add to cart</button>`:`<small>Sold out</small>`}</div></div></article>`}).join("")}
+function grid(){$("#grid").innerHTML=P.filter(p=>cat=="All"||p.cat==cat).map(p=>{const image=productImages(p)[0];return `<article class="card"><button class="product-open" data-detail="${escAttr(p.id)}" aria-label="View details for ${escAttr(p.name)}"><div class="pic" style="${tile(p.color)}">${p.tag?`<i>${esc(p.tag)}</i>`:""}${image?`<img src="${escAttr(image)}" alt="" loading="lazy">`:`<span aria-hidden="true">${esc(p.emoji)}</span>`}</div></button><div class="info"><h3><button class="product-name" data-detail="${escAttr(p.id)}">${esc(p.name)}</button></h3><small>${esc(p.cat)}</small><div class="row"><span class="price">${fmt(p.price)}</span>${p.stock>0?`<button class="add" data-a="${escAttr(p.id)}">Add to cart</button>`:`<small>Sold out</small>`}</div></div></article>`}).join("")}
+function renderProductDetail(message=""){
+  const p=P.find(x=>x.id===detailId);if(!p)return;
+  const remaining=Math.max(0,p.stock-(cart[p.id]||0)),images=productImages(p);
+  if(remaining&&detailQty>remaining)detailQty=remaining;
+  const gallery=images.length?`<div class="detail-gallery" style="${tile(p.color)}"><div class="gallery-track" id="detail-gallery" role="region" aria-label="Product photos for ${escAttr(p.name)}" tabindex="0">${images.map((image,index)=>`<img class="gallery-photo" src="${escAttr(image)}" alt="${escAttr(p.name)}, photo ${index+1} of ${images.length}" loading="${index?"lazy":"eager"}">`).join("")}</div>${images.length>1?`<button class="gallery-nav prev" type="button" data-gallery-prev aria-label="Previous photo" disabled>‹</button><button class="gallery-nav next" type="button" data-gallery-next aria-label="Next photo">›</button><span class="gallery-count" id="gallery-count" role="status" aria-live="polite">1 / ${images.length}</span>`:""}</div>`:`<div class="detail-art" style="${tile(p.color)}"><span aria-hidden="true">${esc(p.emoji)}</span></div>`;
+  $("#product-dialog").innerHTML=`<div class="detail-top"><span>${p.tag?esc(p.tag):"Product details"}</span><button class="x" type="button" data-detail-close aria-label="Close product details">×</button></div><div class="detail-layout">${gallery}<div class="detail-info"><small class="category">${esc(p.cat)}</small><h2 id="detail-title">${esc(p.name)}</h2><strong class="detail-price">${fmt(p.price)}</strong><div class="detail-stock" id="detail-stock"></div><div class="detail-qty"><span>Quantity</span><button type="button" data-detail-minus aria-label="Decrease quantity">−</button><output id="detail-quantity" aria-live="polite"></output><button type="button" data-detail-plus aria-label="Increase quantity">+</button></div><button type="button" class="detail-add" data-detail-add></button><p class="detail-status" id="detail-status" role="status" aria-live="polite"></p></div></div>`;
+  $("#product-dialog").setAttribute("aria-labelledby","detail-title");
+  updateProductDetail(message);
+  if(images.length>1){$("#detail-gallery").addEventListener("scroll",updateGalleryControls,{passive:true});updateGalleryControls()}
+}
+function updateGalleryControls(){
+  const track=$("#detail-gallery");if(!track)return;
+  const index=Math.round(track.scrollLeft/track.clientWidth),count=track.children.length;
+  $("#gallery-count").textContent=`${index+1} / ${count}`;
+  $("[data-gallery-prev]").disabled=index===0;
+  $("[data-gallery-next]").disabled=index>=count-1;
+}
+function updateProductDetail(message=""){
+  const p=P.find(x=>x.id===detailId);if(!p)return;
+  const remaining=Math.max(0,p.stock-(cart[p.id]||0));
+  if(remaining&&detailQty>remaining)detailQty=remaining;
+  $("#detail-stock").textContent=remaining?`${remaining} available`:"Sold out";
+  $("#detail-quantity").textContent=detailQty;
+  $("[data-detail-minus]").disabled=detailQty<=1;
+  $("[data-detail-plus]").disabled=detailQty>=remaining;
+  $("[data-detail-add]").disabled=remaining<1;
+  $("[data-detail-add]").textContent=`Add to cart · ${fmt(p.price*detailQty)}`;
+  $("#detail-status").textContent=message;
+}
+function openProduct(id){detailId=id;detailQty=1;renderProductDetail();$("#product-dialog").showModal()}
 const lines=()=>Object.keys(cart).map(id=>({p:P.find(x=>x.id==id),q:cart[id]})).filter(l=>l.p);
 const sub=()=>lines().reduce((s,l)=>s+l.p.price*l.q,0);
 const fee=()=>sub()>=CFG.freeOver?0:CFG.delivery[ship].fee;
@@ -200,7 +264,7 @@ function render(){
   }else if(view=="failed"){
     $("#dt").textContent="Payment not completed";b.innerHTML=`<div class="done"><h2>We could not complete your payment.</h2><p style="color:var(--muted)">${esc(window.reason||"Please try again.")}</p></div>`;f.innerHTML=`<button class="btn gold" style="width:100%" data-go="checkout">Try again</button>`;
   }else if(view=="processing"){
-    $("#dt").textContent="Processing";b.innerHTML=`<div class="done"><h2>Confirming your payment…</h2><p style="color:var(--muted)">${method=="momo"?"Approve the prompt on your phone.":"Checking with your bank."}</p></div>`;f.innerHTML="";
+    $("#dt").textContent="Processing";b.innerHTML=`<div class="done"><h2>Confirming your payment…</h2><p style="color:var(--muted)">${esc(window.cardIssue|| (method=="momo"?"Approve the prompt on your phone.":"Checking with your bank."))}</p></div>`;f.innerHTML="";
   }else{
     $("#dt").textContent="Order placed";
     b.innerHTML=`<div class="done"><div class="ok">✓</div><h2>Thank you, ${esc(window.who||"friend")}.</h2><p>Order <b>${esc(window.oid||"")}</b> is paid and being packed.</p><div class="track"><span class="a">Paid</span><span>Packed</span><span>On the way</span><span>Delivered</span></div><p class="note">We will call you before the rider arrives.</p></div>`;
@@ -214,27 +278,54 @@ async function pay(){
   let p;
   if(method=="momo"){if(v("#mm").replace(/\D/g,"").length<10) return err("Enter the 10-digit Mobile Money number.");p={type:"MOMO",paypartnerCode:v("#pp"),msisdn:v("#mm").replace(/\s/g,"")}}
   else{const c=v("#cn").replace(/\D/g,""),e=v("#ce");if(c.length<13||!/^\d\d\/\d\d$/.test(e)||v("#cc").length<3||!v("#ch")) return err("Check the name, card number, expiry and CVC.");p={type:"CARD",paypartnerCode:v("#pp"),cardNumber:c,cardName:v("#ch"),expMonth:e.slice(0,2),expYear:e.slice(3),cvv:v("#cc")}}
-  window.who=v("#n").split(" ")[0];
+  window.who=v("#n").split(" ")[0];window.cardIssue="";
   const body=JSON.stringify({items:lines().map(l=>({id:l.p.id,qty:l.q})),ship,customer:{name:v("#n"),phone:v("#ph"),address:v("#ad")},pay:p});
   view="processing";render();
   try{
     const r=await fetch("/api/checkout",{method:"POST",headers:{"Content-Type":"application/json"},body}),j=await r.json();
     if(!r.ok) throw new Error(j.error||"Payment could not start.");
     window.oid=j.orderId.slice(0,8).toUpperCase();
-    if(j.redirectHtml){view="auth";render();$("#auth").srcdoc=j.redirectHtml}
+    if(j.redirectHtml){
+      view="auth";render();
+      try{setCardRedirect(j.redirectHtml)}
+      catch(e){window.cardIssue="Card verification could not be opened. Keep this page open while we confirm the payment.";view="processing";render()}
+    }
     poll(j.orderId);
   }catch(e){window.reason=e.message;view="failed";render()}
+}
+function setCardRedirect(value){
+  const raw=String(value||"").trim(),frame=$("#auth");
+  if(/^https:\/\//i.test(raw)){frame.src=raw;return}
+  let html=raw;
+  if(!/<[a-z][\s\S]*>/i.test(html)){
+    try{
+      const bytes=Uint8Array.from(atob(raw.replace(/\s/g,"")),c=>c.charCodeAt(0));
+      const decoded=new TextDecoder().decode(bytes);
+      if(/<[a-z][\s\S]*>/i.test(decoded))html=decoded;
+    }catch{}
+  }
+  if(!/<[a-z][\s\S]*>/i.test(html))throw new Error("Unsupported card verification response");
+  frame.srcdoc=html;
 }
 async function poll(id,n=0){
   try{const j=await(await fetch("/api/orders/"+id)).json();
     if(j.status=="SUCCESSFUL"){cart={};view="done";drawer(true);return render()}
     if(["FAILED","EXPIRED","CANCELLED"].includes(j.status)){window.reason=j.reason||"The payment was declined or timed out.";view="failed";drawer(true);return render()}
   }catch(e){}
-  if(n<100)setTimeout(()=>poll(id,n+1),3000);else{window.reason="We have not received confirmation yet. If you were charged, contact us with order "+window.oid+".";view="failed";render()}
+  if(n<100)setTimeout(()=>poll(id,n+1),3000);else{
+    window.cardIssue="We are still waiting for Eganow to confirm. Do not retry the payment; order "+window.oid+" is being checked.";
+    view="processing";render();setTimeout(()=>poll(id,n+1),15000)
+  }
 }
 document.addEventListener("click",e=>{
   const t=e.target.closest("button,a");if(!t)return;const d=t.dataset;
-  if(d.c){cat=d.c;chips();grid()}
+  if(d.detail!==undefined)openProduct(d.detail);
+  else if(d.detailClose!==undefined)$("#product-dialog").close();
+  else if(d.galleryPrev!==undefined||d.galleryNext!==undefined){const track=$("#detail-gallery");if(track)track.scrollBy({left:(d.galleryNext!==undefined?1:-1)*track.clientWidth,behavior:"smooth"})}
+  else if(d.detailMinus!==undefined){detailQty=Math.max(1,detailQty-1);updateProductDetail()}
+  else if(d.detailPlus!==undefined){const p=P.find(x=>x.id===detailId),remaining=p?Math.max(0,p.stock-(cart[p.id]||0)):0;detailQty=Math.min(remaining,detailQty+1);updateProductDetail()}
+  else if(d.detailAdd!==undefined){const p=P.find(x=>x.id===detailId),remaining=p?Math.max(0,p.stock-(cart[p.id]||0)):0;if(p&&detailQty<=remaining){cart[p.id]=(cart[p.id]||0)+detailQty;badge();save();updateProductDetail(`${detailQty} × ${p.name} added to your cart.`)}}
+  else if(d.c){cat=d.c;chips();grid()}
   else if(d.a!==undefined){{const q=P.find(x=>x.id==d.a);if((cart[d.a]||0)<q.stock)cart[d.a]=(cart[d.a]||0)+1}badge();save();const o=t.textContent;t.textContent="Added ✓";setTimeout(()=>t.textContent=o,900);}
   else if(d.p!==undefined){const q=P.find(x=>x.id==d.p);if(cart[d.p]<q.stock)cart[d.p]++;render()}
   else if(d.m!==undefined){if(--cart[d.m]<=0)delete cart[d.m];render()}
@@ -247,7 +338,9 @@ document.addEventListener("click",e=>{
 });
 $("#open").onclick=()=>{if(view!="checkout")view="cart";open()};
 $("#close").onclick=$("#shade").onclick=()=>drawer(false);
+$("#product-dialog").addEventListener("click",e=>{if(e.target===$("#product-dialog"))$("#product-dialog").close()});
 document.addEventListener("keydown",e=>{
+  if(e.key=="Escape"&&$("#product-dialog").open)$("#product-dialog").close();
   if(e.key=="Escape"&&$("#drawer").classList.contains("on"))drawer(false);
   if(e.key=="Tab"&&$("#drawer").classList.contains("on")){
     const controls=[...$("#drawer").querySelectorAll('button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),iframe,[tabindex]:not([tabindex="-1"])')].filter(el=>!el.hidden);
