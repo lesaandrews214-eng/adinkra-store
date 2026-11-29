@@ -9,12 +9,15 @@ import test from 'node:test';
 
 const root = path.resolve(new URL('..', import.meta.url).pathname);
 
-test('shop owners can bulk-update products by id or SKU without replacing images', async () => {
+test('shop owners can bulk-update products and check out size/color variants', async () => {
   const provider = createServer(async (req, res) => {
-    for await (const _chunk of req) {}
+    let text = '';
+    for await (const chunk of req) text += chunk;
     res.setHeader('content-type', 'application/json');
     if (req.url === '/api/auth/token') res.end(JSON.stringify({ isSuccess: true, developerJwtToken: 'test-token' }));
-    else if (req.url === '/api/partners/search') res.end(JSON.stringify([]));
+    else if (req.url === '/api/partners/search') res.end(JSON.stringify([{ paypartnerCode: 'LOCAL_MOMO', transType: 'MOMO' }]));
+    else if (req.url === '/api/transactions/collection') { res.statusCode = 503; res.end(JSON.stringify({ message: 'Temporary provider error' })); }
+    else if (req.url === '/api/transactions/status') res.end(JSON.stringify({ transactionStatus: 'FAILED' }));
     else { res.statusCode = 404; res.end('{}'); }
   });
   await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve));
@@ -78,6 +81,84 @@ test('shop owners can bulk-update products by id or SKU without replacing images
     });
     const { token } = await ownerLogin.json();
     const headers = { authorization: `Bearer ${token}` };
+    const variantResponse = await jsonPost('/api/owner/products', {
+      name: 'Variant Test Shirt',
+      cat: 'Test',
+      price: 18,
+      stock: 10,
+      sizes: ['S', 'M'],
+      colors: ['Black', 'Blue'],
+      description: 'A short product note.',
+      variants: [
+        { size: 'S', color: 'Black', stock: 2 },
+        { size: 'S', color: 'Blue', stock: 3 },
+        { size: 'M', color: 'Black', stock: 4 },
+        { size: 'M', color: 'Blue', stock: 1 }
+      ]
+    }, token);
+    assert.equal(variantResponse.status, 200);
+    const variantProduct = await variantResponse.json();
+    assert.equal(variantProduct.stock, 10);
+    const variantCatalog = (await (await fetch(`${base}/api/catalog`)).json()).products.find(item => item.id === variantProduct.id);
+    assert.equal(variantCatalog.description, 'A short product note.');
+    assert.equal(variantCatalog.shopName, 'Import Test Shop');
+    assert.deepEqual(variantCatalog.sizes, ['S', 'M']);
+    assert.equal(variantCatalog.variants.length, 4);
+
+    const importCsv = async csv => {
+      const form = new FormData();
+      form.append('file', new Blob([csv], { type: 'text/csv' }), 'updates.csv');
+      return fetch(`${base}/api/owner/products/import`, { method: 'POST', headers, body: form });
+    };
+    const variantImport = await importCsv(`id,size,color,variantStock\n${variantProduct.id},S,Black,3\n${variantProduct.id},M,Blue,0\n`);
+    assert.equal(variantImport.status, 200);
+    assert.deepEqual(await variantImport.json(), { updated: 1 });
+    const duplicateVariant = await importCsv(`id,size,color,variantStock\n${variantProduct.id},S,Black,1\n${variantProduct.id},S,Black,0\n`);
+    assert.equal(duplicateVariant.status, 400);
+    const afterDuplicate = (await (await fetch(`${base}/api/owner/products`, { headers })).json()).find(p => p.id === variantProduct.id);
+    assert.equal(afterDuplicate.variants.find(v => v.size === 'S' && v.color === 'Black').stock, 3);
+    const removeStockedSize = await importCsv(`id,sizes\n${variantProduct.id},M\n`);
+    assert.equal(removeStockedSize.status, 400);
+    const afterRejectedRemoval = (await (await fetch(`${base}/api/owner/products`, { headers })).json()).find(p => p.id === variantProduct.id);
+    assert.deepEqual(afterRejectedRemoval.sizes, ['S', 'M']);
+
+    const checkoutBody = {
+      items: [{ id: variantProduct.id, size: 'S', color: 'Black', qty: 1 }],
+      ship: Object.keys((await (await fetch(`${base}/api/catalog`)).json()).delivery)[0],
+      customer: { name: 'Test Buyer', phone: '0000000000', address: 'Local test address' },
+      pay: { type: 'MOMO', paypartnerCode: 'LOCAL_MOMO', msisdn: '0000000000' }
+    };
+    const invalidVariant = await fetch(`${base}/api/checkout`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...checkoutBody, items: [{ id: variantProduct.id, size: 'XL', color: 'Black', qty: 1 }] })
+    });
+    assert.equal(invalidVariant.status, 400);
+    const checkout = await fetch(`${base}/api/checkout`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(checkoutBody)
+    });
+    assert.equal(checkout.status, 202);
+    const pendingOrder = await checkout.json();
+    let reserved = (await (await fetch(`${base}/api/catalog`)).json()).products.find(item => item.id === variantProduct.id);
+    assert.equal(reserved.stock, 9);
+    assert.equal(reserved.variants.find(v => v.size === 'S' && v.color === 'Black').stock, 2);
+    const variantRemoval = await fetch(`${base}/api/owner/products/${variantProduct.id}`, {
+      method: 'PUT',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ sizes: [], colors: [], variants: [], stock: 9 })
+    });
+    assert.equal(variantRemoval.status, 400);
+    const failedOrder = await (await fetch(`${base}/api/orders/${pendingOrder.orderId}`)).json();
+    assert.equal(failedOrder.status, 'FAILED');
+    reserved = (await (await fetch(`${base}/api/catalog`)).json()).products.find(item => item.id === variantProduct.id);
+    assert.equal(reserved.stock, 10);
+    assert.equal(reserved.variants.find(v => v.size === 'S' && v.color === 'Black').stock, 3);
+    const descriptionImport = await importCsv(`id,description,sizes,colors\n${variantProduct.id},Updated short note,"S, M","Black, Blue"\n`);
+    assert.equal(descriptionImport.status, 200);
+    const updatedVariant = (await (await fetch(`${base}/api/owner/products`, { headers })).json()).find(p => p.id === variantProduct.id);
+    assert.equal(updatedVariant.description, 'Updated short note');
+    assert.deepEqual(updatedVariant.sizes, ['S', 'M']);
+    assert.equal(updatedVariant.stock, 10);
+
     const newProductResponse = await jsonPost('/api/owner/products', {
       name: 'Visible Test Product',
       cat: 'Test',
@@ -118,11 +199,6 @@ test('shop owners can bulk-update products by id or SKU without replacing images
     assert.equal(image.status, 200);
     const imagePath = (await image.json()).image;
 
-    const importCsv = async csv => {
-      const form = new FormData();
-      form.append('file', new Blob([csv], { type: 'text/csv' }), 'updates.csv');
-      return fetch(`${base}/api/owner/products/import`, { method: 'POST', headers, body: form });
-    };
     const byId = await importCsv(`id,sku,name,price,stock,active\n${product.id},SKU-100,Updated item,18.5,12,false\n`);
     assert.equal(byId.status, 200);
     assert.deepEqual(await byId.json(), { updated: 1 });

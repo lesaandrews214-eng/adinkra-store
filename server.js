@@ -28,12 +28,43 @@ try { db = JSON.parse(fs.readFileSync(DB, 'utf8')); } catch {}
 const save = () => { fs.mkdirSync(path.dirname(DB), { recursive: true }); fs.writeFileSync(DB, JSON.stringify(db)); };
 const money = n => Math.round(n * 100) / 100;
 const UP = path.join(path.dirname(DB), 'uploads');
-db.tenants ||= {}; db.products ||= {}; db.settings ||= { freeOver: cat.freeOver, delivery: cat.delivery };
+db.records ||= {}; db.accounts ||= {}; db.tenants ||= {}; db.products ||= {}; db.settings ||= { freeOver: cat.freeOver, delivery: cat.delivery };
+const variantKey = (size = '', color = '') => JSON.stringify([String(size || ''), String(color || '')]);
+function adjustStock(product, line, amount) {
+  if (line.size || line.color) {
+    const variant = (product.variants || []).find(v => variantKey(v.size, v.color) === variantKey(line.size, line.color));
+    if (!variant) throw new Error(`The ${line.name} size/color combination is no longer available.`);
+    variant.stock += amount;
+    product.stock += amount;
+    return;
+  }
+  if ((product.variants || []).length) throw new Error(`Choose a size or color for ${line.name}.`);
+  product.stock += amount;
+}
+function assertInventoryCompatible(productId, nextVariants, previousVariants = []) {
+  const nextKeys = new Set((nextVariants || []).map(v => variantKey(v.size, v.color)));
+  if ((previousVariants || []).some(v => v.stock > 0 && !nextKeys.has(variantKey(v.size, v.color)))) {
+    throw new Error('Set stock to 0 for removed size/color combinations before removing those options.');
+  }
+  for (const rec of Object.values(db.records)) {
+    if (rec.type !== 'order' || FINAL.includes(rec.status) || rec.restocked) continue;
+    for (const line of rec.lines || []) {
+      if (line.id !== productId) continue;
+      const hasVariant = Boolean(line.size || line.color);
+      if (hasVariant && !(nextVariants || []).some(v => variantKey(v.size, v.color) === variantKey(line.size, line.color))) {
+        throw new Error('A size/color combination cannot be removed while a payment for it is being confirmed.');
+      }
+      if (!hasVariant && (nextVariants || []).length) {
+        throw new Error('Variants cannot be added while a payment for this product is being confirmed.');
+      }
+    }
+  }
+}
 if (!Object.keys(db.products).length && !Object.keys(db.tenants).length) { // first start only: demo products, claimed by the first shop created with "demo products" ticked
   for (const p of cat.products) db.products[p.id] = { ...p, tenantId: '*seed*', stock: 20, active: true, image: '' };
   save();
 }
-function restock(rec) { for (const l of rec.lines || []) if (db.products[l.id]) db.products[l.id].stock += l.qty; rec.restocked = true; }
+function restock(rec) { for (const l of rec.lines || []) if (db.products[l.id]) adjustStock(db.products[l.id], l, l.qty); rec.restocked = true; }
 
 // ---- Eganow client: token (cached, 1h expiry) + Bearer + x-Auth on every call
 class EganowError extends Error {
@@ -106,14 +137,32 @@ async function partners() {
 // ---- Pricing is always computed on the server from catalog.json
 function price(items, ship) {
   if (!Array.isArray(items) || !items.length) throw new Error('Cart is empty');
-  const want = {}; for (const { id, qty } of items) want[id] = (want[id] || 0) + Math.floor(qty);
+  const want = new Map();
+  for (const item of items) {
+    const id = String(item?.id || ''), size = String(item?.size || ''), color = String(item?.color || '');
+    const qty = Math.floor(Number(item?.qty)), key = JSON.stringify([id, size, color]);
+    const line = want.get(key) || { id, size, color, qty: 0 };
+    line.qty += qty;
+    want.set(key, line);
+  }
+  const productTotals = new Map();
+  for (const line of want.values()) productTotals.set(line.id, (productTotals.get(line.id) || 0) + line.qty);
+  if ([...productTotals.values()].some(qty => qty > 50)) throw new Error('You can order no more than 50 of one product.');
   let sub = 0; const byTenant = {}, lines = [];
-  for (const [id, q] of Object.entries(want)) {
+  for (const { id, size, color, qty: q } of want.values()) {
     const p = db.products[id];
     if (!p || !p.active || !(q >= 1 && q <= 50)) throw new Error('An item in your cart is no longer available.');
-    if (p.stock < q) throw new Error(p.name + (p.stock ? ' has only ' + p.stock + ' left.' : ' is sold out.'));
+    let available = p.stock;
+    if ((p.variants || []).length) {
+      const variant = p.variants.find(v => variantKey(v.size, v.color) === variantKey(size, color));
+      if (!variant) throw new Error(`Choose a valid size and color for ${p.name}.`);
+      available = variant.stock;
+    } else if (size || color) {
+      throw new Error(`Choose a valid size and color for ${p.name}.`);
+    }
+    if (available < q) throw new Error(p.name + (available ? ' has only ' + available + ' left in that size/color.' : ' is sold out in that size/color.'));
     sub += p.price * q; byTenant[p.tenantId] = (byTenant[p.tenantId] || 0) + p.price * q;
-    lines.push({ id, name: p.name, qty: q, price: p.price, tenantId: p.tenantId });
+    lines.push({ id, name: p.name, size, color, qty: q, price: p.price, tenantId: p.tenantId });
   }
   const d = db.settings.delivery[ship]; if (!d) throw new Error('Invalid delivery option');
   const delivery = sub >= db.settings.freeOver ? 0 : d.fee;
@@ -228,7 +277,13 @@ app.get('/api/catalog', async (_q, res) => {
   const products = Object.values(db.products).filter(p => p.active).sort((a, b) => {
     const seedOrder = Number(seedProductIds.has(a.id)) - Number(seedProductIds.has(b.id));
     return seedOrder || (b.createdAt || 0) - (a.createdAt || 0);
-  }).map(({ id, name, cat, price, stock, emoji, color, tag, image, images }) => ({ id, name, cat, price, stock, emoji, color, tag, image, images: Array.isArray(images) && images.length ? images : image ? [image] : [] }));
+  }).map(({ id, name, cat, price, stock, emoji, color, tag, image, images, description, sizes, colors, variants, tenantId }) => ({
+    id, name, cat, price, stock, emoji, color, tag, image, description: description || '',
+    shopName: db.tenants[tenantId]?.name || (tenantId === '*seed*' ? 'Adinkra & Co.' : ''),
+    sizes: Array.isArray(sizes) ? sizes : [], colors: Array.isArray(colors) ? colors : [],
+    variants: Array.isArray(variants) ? variants.map(({ size, color, stock }) => ({ size, color, stock })) : [],
+    images: Array.isArray(images) && images.length ? images : image ? [image] : []
+  }));
   let availablePartners = [];
   let paymentProviderAvailable = true;
   try {
@@ -246,7 +301,7 @@ app.post('/api/checkout', async (req, res) => {
     if (!customer.name || !customer.phone || !customer.address) return res.status(400).json({ error: 'Enter your name, phone and delivery address.' });
     if (!(await partners()).some(p => p.paypartnerCode === pay.paypartnerCode && p.transType === (isCard ? 'CARD' : 'MOMO'))) return res.status(400).json({ error: 'Unsupported payment method.' });
     const pr = price(items, ship), id = crypto.randomUUID();
-    for (const l of pr.lines) db.products[l.id].stock -= l.qty; // reserve stock
+    for (const l of pr.lines) adjustStock(db.products[l.id], l, -l.qty); // reserve stock
     rec = db.records[id] = { type: 'order', id, status: 'PENDING', ...pr, ship, customer, createdAt: Date.now() }; save();
     const r = await eg(isCard ? '/api/transactions/card/collect' : '/api/transactions/collection', {
       paypartnerCode: pay.paypartnerCode, amount: pr.total, accountNoOrCardNoOrMSISDN: isCard ? pay.cardNumber : pay.msisdn,
@@ -366,10 +421,51 @@ app.put('/api/owner/account', auth, async (req, res) => {
 });
 
 // products and stock
+const optionList = (value, label) => {
+  const entries = Array.isArray(value) ? value : String(value ?? '').split(',');
+  const seen = new Set(), options = [];
+  for (const entry of entries) {
+    if (typeof entry !== 'string') throw new Error(`${label} options must be text.`);
+    const option = String(entry ?? '').trim(), key = option.toLocaleLowerCase('en');
+    if (option && !seen.has(key)) { seen.add(key); options.push(option); }
+  }
+  if (options.length > 20) throw new Error(`Use no more than 20 ${label.toLowerCase()} options.`);
+  return options;
+};
 const fields = b => {
-  const name = String(b.name || '').trim().slice(0, 80), price = money(Number(b.price)), stock = Math.floor(Number(b.stock));
-  if (!name || !(price > 0) || !(stock >= 0)) throw new Error('Enter a name, a price above 0 and a stock number.');
-  return { name, sku: String(b.sku || '').trim().slice(0, 40), cat: String(b.cat || 'General').trim().slice(0, 40) || 'General', price, stock, tag: String(b.tag || '').trim().slice(0, 20), emoji: String(b.emoji || '🛍️').slice(0, 8), active: b.active !== false };
+  const name = String(b.name || '').trim().slice(0, 80), price = money(Number(b.price));
+  const legacyStock = Math.floor(Number(b.stock ?? 0));
+  const sizes = optionList(b.sizes, 'Size'), colors = optionList(b.colors, 'Color');
+  if (!name || !(price > 0) || !Number.isFinite(legacyStock) || legacyStock < 0) throw new Error('Enter a name, a price above 0 and a stock number.');
+
+  const hasVariants = sizes.length > 0 || colors.length > 0;
+  const combinations = hasVariants
+    ? (sizes.length ? sizes : ['']).flatMap(size => (colors.length ? colors : ['']).map(color => ({ size, color })))
+    : [];
+  if (combinations.length > 100) throw new Error('A product can have no more than 100 size/color combinations.');
+
+  const supplied = b.variants === undefined ? [] : b.variants;
+  if (!Array.isArray(supplied)) throw new Error('Variant stock must be a list.');
+  const stocks = new Map();
+  for (const variant of supplied) {
+    if (!variant || typeof variant !== 'object') throw new Error('Each variant must include a size, color and stock number.');
+    const size = String(variant.size || '').trim(), color = String(variant.color || '').trim(), stock = Number(variant.stock);
+    if (!Number.isInteger(stock) || stock < 0) throw new Error('Variant stock must be a whole number of 0 or more.');
+    const key = variantKey(size, color);
+    if (stocks.has(key)) throw new Error('Each size/color combination must be unique.');
+    stocks.set(key, stock);
+  }
+  if (!hasVariants && supplied.length) throw new Error('Add sizes or colors before setting variant stock.');
+  const variants = combinations.map(({ size, color }, index) => ({
+    size, color,
+    stock: stocks.has(variantKey(size, color)) ? stocks.get(variantKey(size, color)) : supplied.length || index ? 0 : legacyStock
+  }));
+  const stock = variants.length ? variants.reduce((sum, variant) => sum + variant.stock, 0) : legacyStock;
+  return {
+    name, sku: String(b.sku || '').trim().slice(0, 40), cat: String(b.cat || 'General').trim().slice(0, 40) || 'General',
+    price, stock, sizes, colors, variants, description: String(b.description || '').trim().slice(0, 280),
+    tag: String(b.tag || '').trim().slice(0, 20), emoji: String(b.emoji || '🛍️').slice(0, 8), active: b.active !== false
+  };
 };
 const skuKey = sku => String(sku || '').trim().toLocaleLowerCase('en');
 function assertUniqueSku(tenantId, sku, excludeId) {
@@ -392,7 +488,13 @@ app.post('/api/owner/products', auth, own, (req, res) => {
 });
 app.put('/api/owner/products/:id', auth, own, (req, res) => {
   const p = db.products[req.params.id]; if (!p || p.tenantId !== req.who.t) return res.sendStatus(404);
-  try { const data = fields({ ...p, ...req.body }); assertUniqueSku(req.who.t, data.sku, p.id); Object.assign(p, data); save(); res.json(p); } catch (e) { bad(res, e); }
+  try {
+    if (req.body.stock !== undefined && (p.variants || []).length && !Array.isArray(req.body.variants)) throw new Error('Update stock by size/color combination in the product editor.');
+    const data = fields({ ...p, ...req.body });
+    assertUniqueSku(req.who.t, data.sku, p.id);
+    assertInventoryCompatible(p.id, data.variants, p.variants);
+    Object.assign(p, data); save(); res.json(p);
+  } catch (e) { bad(res, e); }
 });
 app.post('/api/owner/products/import', auth, own, receiveProductUpload, async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'Choose a CSV or XLSX file to upload. PDF files are not supported.' });
@@ -408,7 +510,9 @@ app.post('/api/owner/products/import', auth, own, receiveProductUpload, async (r
     const columns = new Map([
       ['id', 'id'], ['productid', 'id'], ['sku', 'sku'], ['name', 'name'],
       ['category', 'cat'], ['cat', 'cat'], ['price', 'price'], ['stock', 'stock'],
-      ['badge', 'tag'], ['tag', 'tag'], ['active', 'active'], ['emoji', 'emoji']
+      ['badge', 'tag'], ['tag', 'tag'], ['active', 'active'], ['emoji', 'emoji'],
+      ['description', 'description'], ['shortdescription', 'description'], ['comment', 'description'],
+      ['sizes', 'sizes'], ['colors', 'colors'], ['size', 'size'], ['color', 'color'], ['variantstock', 'variantStock']
     ]);
     const headerNames = rows[0].map(value => String(value ?? '').trim());
     const headers = headerNames.map(name => {
@@ -427,7 +531,7 @@ app.post('/api/owner/products/import', auth, own, receiveProductUpload, async (r
     }
 
     const owned = Object.values(db.products).filter(p => p.tenantId === req.who.t);
-    const updates = new Map();
+    const grouped = new Map();
     for (let index = 1; index < rows.length; index++) {
       const row = rows[index];
       if (row.every(value => String(value ?? '').trim() === '')) continue;
@@ -447,10 +551,29 @@ app.post('/api/owner/products/import', auth, own, receiveProductUpload, async (r
         product = owned.find(p => skuKey(p.sku) === skuKey(sku));
         if (!product) throw new Error(`Row ${index + 1}: SKU was not found in your shop.`);
       }
-      if (updates.has(product.id)) throw new Error(`Row ${index + 1}: this product appears more than once in the upload.`);
+      const group = grouped.get(product.id) || { product, patch: {}, productRow: false, variantStocks: new Map() };
+      const variantStock = String(values.variantStock ?? '').trim();
+      const size = String(values.size ?? '').trim(), color = String(values.color ?? '').trim();
+      if (!variantStock && (size || color)) throw new Error(`Row ${index + 1}: include variantStock when specifying a size or color.`);
+
+      if (variantStock) {
+        const conflicting = ['name', 'cat', 'price', 'stock', 'tag', 'active', 'emoji', 'description', 'sizes', 'colors']
+          .some(key => values[key] !== undefined && String(values[key]).trim() !== '');
+        if (conflicting) throw new Error(`Row ${index + 1}: keep product fields blank on variant stock rows.`);
+        if (!size && !color) throw new Error(`Row ${index + 1}: provide a size or color for variant stock.`);
+        const stock = Number(variantStock);
+        if (!Number.isInteger(stock) || stock < 0) throw new Error(`Row ${index + 1}: variantStock must be a whole number of 0 or more.`);
+        const key = variantKey(size, color);
+        if (group.variantStocks.has(key)) throw new Error(`Row ${index + 1}: this size/color combination appears more than once.`);
+        group.variantStocks.set(key, { size, color, stock, row: index + 1 });
+        grouped.set(product.id, group);
+        continue;
+      }
+
+      if (group.productRow) throw new Error(`Row ${index + 1}: this product has more than one product update row.`);
 
       const patch = {};
-      for (const key of ['name', 'sku', 'cat', 'tag', 'emoji']) {
+      for (const key of ['name', 'sku', 'cat', 'tag', 'emoji', 'description', 'sizes', 'colors']) {
         const value = values[key];
         if (value !== undefined && String(value).trim() !== '') patch[key] = String(value).trim();
       }
@@ -470,9 +593,27 @@ app.post('/api/owner/products/import', auth, own, receiveProductUpload, async (r
         patch.active = ['true', 'yes', '1'].includes(active);
       }
       if (!Object.keys(patch).length) throw new Error(`Row ${index + 1}: include at least one non-empty product field to update.`);
-      updates.set(product.id, fields({ ...product, ...patch }));
+      group.patch = patch;
+      group.productRow = true;
+      grouped.set(product.id, group);
     }
-    if (!updates.size) throw new Error('No product rows were found to update.');
+    if (!grouped.size) throw new Error('No product rows were found to update.');
+
+    const updates = new Map();
+    for (const [id, group] of grouped) {
+      const data = fields({ ...group.product, ...group.patch });
+      if (group.patch.stock !== undefined && data.variants.length) {
+        throw new Error('Use variantStock rows to update stock for size/color products.');
+      }
+      for (const variantPatch of group.variantStocks.values()) {
+        const variant = data.variants.find(v => variantKey(v.size, v.color) === variantKey(variantPatch.size, variantPatch.color));
+        if (!variant) throw new Error(`Row ${variantPatch.row}: size/color combination was not found on this product.`);
+        variant.stock = variantPatch.stock;
+      }
+      if (data.variants.length) data.stock = data.variants.reduce((sum, variant) => sum + variant.stock, 0);
+      assertInventoryCompatible(id, data.variants, group.product.variants);
+      updates.set(id, data);
+    }
 
     const finalSkus = new Set();
     for (const product of owned) {
@@ -487,6 +628,9 @@ app.post('/api/owner/products/import', auth, own, receiveProductUpload, async (r
 });
 app.delete('/api/owner/products/:id', auth, own, (req, res) => {
   const p = db.products[req.params.id]; if (!p || p.tenantId !== req.who.t) return res.sendStatus(404);
+  if (Object.values(db.records).some(r => r.type === 'order' && !FINAL.includes(r.status) && !r.restocked && (r.lines || []).some(l => l.id === p.id))) {
+    return res.status(409).json({ error: 'This product has a payment being confirmed. Try deleting it after the order is resolved.' });
+  }
   for (const image of [...new Set([...(Array.isArray(p.images) ? p.images : []), p.image].filter(Boolean))]) fs.rm(path.join(UP, path.basename(image)), () => {});
   delete db.products[p.id]; save(); res.json({ ok: true });
 });
