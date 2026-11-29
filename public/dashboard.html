@@ -7,6 +7,7 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
 header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:12px 4vw;border-bottom:1px solid var(--line);background:var(--s)}
 header b{margin-right:auto;font-size:18px}nav{display:flex;gap:6px;flex-wrap:wrap}
+#locale-select{min-height:44px;width:auto;border:1.5px solid var(--line);border-radius:9px;background:var(--s);color:var(--ink);padding:8px 10px}
 #v{padding:24px 4vw;max-width:980px;margin:auto}
 button,input,select{font:inherit}input,select{width:100%;min-height:48px;padding:10px;border:1.5px solid var(--line);border-radius:9px;background:var(--s);color:var(--ink);font-size:16px}
 label{display:block;font-size:14px;font-weight:600;margin:10px 0 4px}label input[type=checkbox]{width:auto;margin-right:8px}
@@ -23,9 +24,14 @@ label{display:block;font-size:14px;font-weight:600;margin:10px 0 4px}label input
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}small.m{color:var(--mut)}
 @media(max-width:700px){.row{grid-template-columns:56px 1fr 80px}.row .g{grid-column:span 1}.two{grid-template-columns:1fr}}
 </style></head><body><div id="app"></div>
+<script src="/locales.js"></script>
 <script>
 const $=s=>document.querySelector(s),h=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let T=sessionStorage.getItem('t')||'',ME,tab,msg='';
+const I=window.I18N,t=(key,vars)=>I.t(key,vars);
+function localeControl(){return `<select id="locale-select" aria-label="${t('language')}">${Object.entries(I.locales).map(([code,d])=>`<option value="${code}" ${code===I.locale()?'selected':''}>${d.name}</option>`).join('')}</select>`}
+function bindLocale(){const select=$('#locale-select');if(select)select.onchange=e=>I.setLocale(e.target.value)}
+window.addEventListener('localechange',()=>{document.documentElement.lang=I.locale();boot();bindLocale()});
 async function api(p,o={}){
   const r=await fetch('/api/owner'+p,{method:o.method||'GET',headers:{'Content-Type':'application/json',Authorization:'Bearer '+T},body:o.body?JSON.stringify(o.body):undefined});
   const j=await r.json().catch(()=>({}));
@@ -34,12 +40,14 @@ async function api(p,o={}){
 function out(){sessionStorage.removeItem('t');T='';ME=null;boot()}
 async function boot(){if(!T)return login();try{ME=await api('/me');tab=tab||(ME.admin?'shops':'products');shell()}catch(e){}}
 function login(adm){
-  $('#app').innerHTML=`<div class="box"><h1>Shop dashboard</h1><form id="f">${adm?'<label>Admin key<input id="k" type="password" required></label>':'<label>Email<input id="e" type="email" required autocomplete="username"></label><label>Password<input id="p" type="password" required autocomplete="current-password"></label>'}<p class="err" id="m" role="alert"></p><button class="b">Sign in</button></form><p><a href="#" id="sw">${adm?'Shop owner sign in':'Platform admin sign in'}</a></p></div>`;
+  $('#app').innerHTML=`<div class="box">${localeControl()}<h1>${t('dashboard')}</h1><form id="f">${adm?'<label>Admin key<input id="k" type="password" required></label>':'<label>Email<input id="e" type="email" required autocomplete="username"></label><label>Password<input id="p" type="password" required autocomplete="current-password"></label>'}<p class="err" id="m" role="alert"></p><button class="b">${t('signIn')}</button></form><p><a href="#" id="sw">${adm?'Shop owner sign in':'Platform admin sign in'}</a></p></div>`;
+  bindLocale();
   $('#sw').onclick=e=>{e.preventDefault();login(!adm)};
   $('#f').onsubmit=async e=>{e.preventDefault();try{const j=await api('/login',{method:'POST',body:adm?{adminKey:$('#k').value}:{email:$('#e').value,password:$('#p').value}});T=j.token;sessionStorage.setItem('t',T);boot()}catch(x){$('#m').textContent=x.message}}}
 function shell(){
   const tabs=ME.admin?[['shops','Shops'],['settings','Delivery & Eganow'],['account','Platform Eganow wallet']]:[['products','Products'],['orders','Orders'],['account','Eganow wallet']];
-  $('#app').innerHTML=`<header><b>${h(ME.shop)}</b><nav>${tabs.map(([k,l])=>`<button class="t" aria-pressed="${k==tab}" data-t="${k}">${l}</button>`).join('')}</nav><button class="g" id="lo">Sign out</button></header><div id="v"></div>`;
+  $('#app').innerHTML=`<header><b>${h(ME.shop)}</b><nav>${tabs.map(([k,l])=>`<button class="t" aria-pressed="${k==tab}" data-t="${k}">${l}</button>`).join('')}</nav>${localeControl()}<button class="g" id="lo">${t('signOut')}</button></header><div id="v"></div>`;
+  bindLocale();
   $('#lo').onclick=out;document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tab=b.dataset.t;msg='';shell()});
   V[tab]().catch(e=>{$('#v').innerHTML=`<p class="err">${h(e.message)}</p>`})}
 const shrink=f=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>{const s=Math.min(1,900/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=Math.round(i.width*s);c.height=Math.round(i.height*s);c.getContext('2d').drawImage(i,0,0,c.width,c.height);ok(c.toDataURL('image/jpeg',.82))};i.onerror=()=>no(new Error('Could not read that photo.'));i.src=URL.createObjectURL(f)});
@@ -80,5 +88,6 @@ async settings(){
   $('#df').onsubmit=async e=>{e.preventDefault();const delivery={};document.querySelectorAll('[data-k]').forEach(r=>{delivery[r.dataset.k]=Object.fromEntries([...r.querySelectorAll('[data-f]')].map(i=>[i.dataset.f,i.value]))});try{await api('/settings',{method:'PUT',body:{delivery,freeOver:$('#fo').value}});$('#de').textContent='';$('#dok').textContent='Saved.'}catch(x){$('#de').textContent=x.message}};
   let payoutId='';$('#pf').onsubmit=async e=>{e.preventDefault();try{const j=await api('/payout',{method:'POST',body:{amount:$('#pa').value}});payoutId=j.payoutId||'';$('#pe').textContent='';$('#pok').textContent=(j.status==='SUBMISSION_UNKNOWN'?'Eganow has not confirmed the request. Do not retry. ':'Eganow transfer status: '+(j.status||'PENDING')+'. ')+(payoutId?'Reference: '+payoutId:'');$('#pcheck').hidden=!payoutId}catch(x){$('#pe').textContent=x.message}};
   $('#pcheck').onclick=async()=>{try{const j=await api('/payout/'+encodeURIComponent(payoutId));$('#pok').textContent='Eganow transfer status: '+j.status+'. '+(j.reason||'')+' Reference: '+j.payoutId;$('#pcheck').hidden=['SUCCESSFUL','FAILED','EXPIRED','CANCELLED'].includes(j.status)}catch(x){$('#pe').textContent=x.message}}}};
+document.documentElement.lang=I.locale();
 boot();
 </script></body></html>

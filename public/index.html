@@ -18,6 +18,7 @@ button{font:inherit;cursor:pointer}
 .kente{height:14px;background:linear-gradient(90deg,var(--gold) 0 25%,var(--green) 25% 50%,var(--red) 50% 75%,var(--ink) 75%)}
 header{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:20px;padding:12px 5vw}
 .logo{font:800 22px "Bricolage Grotesque",sans-serif;margin-right:auto}
+.language-select{min-height:44px;width:auto;border:1.5px solid var(--line);border-radius:99px;background:var(--surface);color:var(--ink);padding:8px 30px 8px 12px}
 .logo span{color:var(--gold)}
 nav a{color:var(--ink);text-decoration:none;font-weight:500;margin-left:18px}
 .cartbtn{background:var(--green);color:var(--on-green);border:0;border-radius:99px;padding:9px 18px;font-weight:600}
@@ -130,57 +131,81 @@ input,select{width:100%;min-height:48px;padding:11px 12px;border-radius:9px;bord
 <div class="kente"></div>
 <header>
   <div class="logo">Adinkra<span>&amp;</span>Co.</div>
-  <nav><a href="#shop">Shop</a><a href="#delivery">Delivery</a></nav>
-  <button class="cartbtn" id="open" aria-controls="drawer" aria-expanded="false">Cart<b id="count" aria-live="polite">0</b></button>
+  <nav><a href="#shop" data-i18n="shop">Shop</a><a href="#delivery" data-i18n="delivery">Delivery</a></nav>
+  <select class="language-select" id="locale-select" aria-label="Language"></select>
+  <button class="cartbtn" id="open" aria-controls="drawer" aria-expanded="false"><span data-i18n="cart">Cart</span><b id="count" aria-live="polite">0</b></button>
 </header>
 
 <div class="hero">
   <div>
-    <h1>Dress like home. Walk like the future.</h1>
-    <p>African wear, everyday fashion, handmade jewelry and fresh sneakers. Pay with Mobile Money or card and get it delivered to your door.</p>
-    <a class="btn gold" href="#shop">Shop the collection</a><a class="btn ghost" href="#delivery">How delivery works</a>
+    <h1 data-i18n="heroTitle">Dress like home. Walk like the future.</h1>
+    <p data-i18n="heroText">African wear, everyday fashion, handmade jewelry and fresh sneakers. Pay with Mobile Money or card and get it delivered to your door.</p>
+    <a class="btn gold" href="#shop" data-i18n="shopCollection">Shop the collection</a><a class="btn ghost" href="#delivery" data-i18n="howDelivery">How delivery works</a>
   </div>
-  <div class="weave" aria-hidden="true"><div><h2>New: Kente Edit</h2><small>Hand-woven looks from GHS 180</small></div></div>
+  <div class="weave" aria-hidden="true"><div><h2 data-i18n="newEdit">New: Kente Edit</h2><small><span data-i18n="newEditNote">Hand-woven looks from</span> GHS 180</small></div></div>
 </div>
 
 <div class="trust">
-  <div><b>Mobile Money and cards</b>Secure checkout</div>
-  <div><b>Same-day in Accra</b>Nationwide in 2 to 4 days</div>
-  <div><b>7-day returns</b>Wrong size? We swap it</div>
-  <div><b>Free delivery over <span id="fo"></span></b>Applied automatically</div>
+  <div><b data-i18n="paymentTrust">Mobile Money and cards</b><span data-i18n="paymentTrustNote">Secure checkout</span></div>
+  <div><b data-i18n="accraTrust">Same-day in Accra</b><span data-i18n="accraTrustNote">Nationwide in 2 to 4 days</span></div>
+  <div><b data-i18n="returnsTrust">7-day returns</b><span data-i18n="returnsTrustNote">Wrong size? We swap it</span></div>
+  <div><b><span data-i18n="freeDeliveryTrust">Free delivery over</span> <span id="fo"></span></b><span data-i18n="freeDeliveryNote">Applied automatically</span></div>
 </div>
 
 <section id="shop">
-  <div class="head"><h2>Shop</h2><div class="chips" id="chips"></div></div>
+  <div class="head"><h2 data-i18n="shop">Shop</h2><div class="chips" id="chips"></div></div>
   <div class="grid" id="grid"></div>
 </section>
 
 <section class="story" id="delivery">
-  <div><h2>From our shelf to your door, tracked.</h2><p>Order in minutes, pay securely online, and follow your parcel from packing to handover. Riders call before they arrive.</p></div>
+  <div><h2 data-i18n="storyTitle">From our shelf to your door, tracked.</h2><p data-i18n="storyText">Order in minutes, pay securely online, and follow your parcel from packing to handover. Riders call before they arrive.</p></div>
   <div class="steps">
-    <div><b>Choose and add to cart</b>Pick your size and colour.</div>
-    <div><b>Pay online</b>MTN MoMo, Telecel Cash, AirtelTigo Money or card.</div>
-    <div><b>We pack and dispatch</b>Orders before 2 pm leave the same day.</div>
-    <div><b>Delivered to you</b>Pay nothing extra at the door.</div>
+    <div><b data-i18n="step1">Choose and add to cart</b><span data-i18n="step1Text">Pick your size and colour.</span></div>
+    <div><b data-i18n="step2">Pay online</b><span data-i18n="step2Text">MTN MoMo, Telecel Cash, AirtelTigo Money or card.</span></div>
+    <div><b data-i18n="step3">We pack and dispatch</b><span data-i18n="step3Text">Orders before 2 pm leave the same day.</span></div>
+    <div><b data-i18n="step4">Delivered to you</b><span data-i18n="step4Text">Pay nothing extra at the door.</span></div>
   </div>
 </section>
-<footer>© 2026 Adinkra &amp; Co. All prices include VAT where applicable.</footer>
+<footer>© 2026 Adinkra &amp; Co. <span data-i18n="footer">All prices include VAT where applicable.</span></footer>
 </div>
 
 <div class="shade" id="shade"></div>
 <aside id="drawer" role="dialog" aria-modal="true" aria-label="Shopping cart" aria-hidden="true" tabindex="-1" inert>
-  <div class="dh"><h2 id="dt">Your cart</h2><button class="x" id="close" aria-label="Close cart">×</button></div>
+  <div class="dh"><h2 id="dt" data-i18n="yourCart">Your cart</h2><button class="x" id="close" aria-label="Close cart" data-i18n-aria="closeCart">×</button></div>
   <div class="db" id="body"></div>
   <div class="df" id="foot"></div>
 </aside>
 
 <dialog id="product-dialog" aria-label="Product details"></dialog>
 
+<script src="/locales.js"></script>
 <script>
+const I=window.I18N,t=(key,vars)=>I.t(key,vars);
 let P=[],CFG={partners:[],delivery:{},freeOver:0,currency:""},detailId=null,detailQty=1;
 const $=s=>document.querySelector(s),fmt=n=>CFG.currency+" "+n.toLocaleString("en-GH");
 let cart={},cat="All",view="cart",method="momo",ship="accra";
 let drawerOpener=null;
+const localeName=p=>I.locales[I.locale()].products[p.id]||p.name;
+const localeCategory=c=>I.locales[I.locale()].categories[c]||c;
+const localeTag=v=>I.locales[I.locale()].tags[v]||v;
+const localeDeliveryLabel=k=>I.locales[I.locale()].deliveryLabels[k]||CFG.delivery[k]?.label||k;
+function applyTranslations(){
+  document.documentElement.lang=I.locale();
+  document.querySelectorAll("[data-i18n]").forEach(el=>{
+    const key=el.dataset.i18n;
+    el.textContent=t(key);
+  });
+  document.querySelectorAll("[data-i18n-aria]").forEach(el=>el.setAttribute("aria-label",t(el.dataset.i18nAria)));
+  const select=$("#locale-select");
+  if(select){
+    select.setAttribute("aria-label",t("language"));
+    select.innerHTML=Object.entries(I.locales).map(([code,dict])=>`<option value="${code}" ${code===I.locale()?"selected":""}>${dict.name}</option>`).join("");
+  }
+  document.title="Adinkra & Co.";
+  chips();grid();render();
+}
+$("#locale-select").addEventListener("change",e=>I.setLocale(e.target.value));
+window.addEventListener("localechange",applyTranslations);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const escAttr=esc;
 const safeColor=c=>/^#[0-9a-f]{6}$/i.test(String(c||""))?c:"#0e3b2e";
@@ -189,14 +214,15 @@ const productImages=p=>{const images=Array.isArray(p.images)?p.images.map(safeIm
 try{cart=JSON.parse(localStorage.getItem("cart")||"{}")}catch(e){}
 const save=()=>{try{localStorage.setItem("cart",JSON.stringify(cart))}catch(e){}};
 const tile=c=>`background:linear-gradient(135deg,${safeColor(c)}33,${safeColor(c)}88)`;
-function chips(){const cs=["All",...new Set(P.map(p=>p.cat))];$("#chips").innerHTML=cs.map(c=>`<button class="chip" aria-pressed="${c==cat}" data-c="${escAttr(c)}">${esc(c)}</button>`).join("")}
-function grid(){$("#grid").innerHTML=P.filter(p=>cat=="All"||p.cat==cat).map(p=>{const image=productImages(p)[0];return `<article class="card"><button class="product-open" data-detail="${escAttr(p.id)}" aria-label="View details for ${escAttr(p.name)}"><div class="pic" style="${tile(p.color)}">${p.tag?`<i>${esc(p.tag)}</i>`:""}${image?`<img src="${escAttr(image)}" alt="" loading="lazy">`:`<span aria-hidden="true">${esc(p.emoji)}</span>`}</div></button><div class="info"><h3><button class="product-name" data-detail="${escAttr(p.id)}">${esc(p.name)}</button></h3><small>${esc(p.cat)}</small><div class="row"><span class="price">${fmt(p.price)}</span>${p.stock>0?`<button class="add" data-a="${escAttr(p.id)}">Add to cart</button>`:`<small>Sold out</small>`}</div></div></article>`}).join("")}
+function chips(){const cs=["All",...new Set(P.map(p=>p.cat))];$("#chips").innerHTML=cs.map(c=>`<button class="chip" aria-pressed="${c==cat}" data-c="${escAttr(c)}">${esc(c=="All"?t("all"):localeCategory(c))}</button>`).join("")}
+function grid(){$("#grid").innerHTML=P.filter(p=>cat=="All"||p.cat==cat).map(p=>{const image=productImages(p)[0];const name=localeName(p);return `<article class="card"><button class="product-open" data-detail="${escAttr(p.id)}" aria-label="${escAttr(t("viewDetails")+" "+name)}"><div class="pic" style="${tile(p.color)}">${p.tag?`<i>${esc(localeTag(p.tag))}</i>`:""}${image?`<img src="${escAttr(image)}" alt="" loading="lazy">`:`<span aria-hidden="true">${esc(p.emoji)}</span>`}</div></button><div class="info"><h3><button class="product-name" data-detail="${escAttr(p.id)}">${esc(name)}</button></h3><small>${esc(localeCategory(p.cat))}</small><div class="row"><span class="price">${fmt(p.price)}</span>${p.stock>0?`<button class="add" data-a="${escAttr(p.id)}">${t("addToCart")}</button>`:`<small>${t("soldOut")}</small>`}</div></div></article>`}).join("")}
 function renderProductDetail(message=""){
   const p=P.find(x=>x.id===detailId);if(!p)return;
   const remaining=Math.max(0,p.stock-(cart[p.id]||0)),images=productImages(p);
   if(remaining&&detailQty>remaining)detailQty=remaining;
-  const gallery=images.length?`<div class="detail-gallery" style="${tile(p.color)}"><div class="gallery-track" id="detail-gallery" role="region" aria-label="Product photos for ${escAttr(p.name)}" tabindex="0">${images.map((image,index)=>`<img class="gallery-photo" src="${escAttr(image)}" alt="${escAttr(p.name)}, photo ${index+1} of ${images.length}" loading="${index?"lazy":"eager"}">`).join("")}</div>${images.length>1?`<button class="gallery-nav prev" type="button" data-gallery-prev aria-label="Previous photo" disabled>‹</button><button class="gallery-nav next" type="button" data-gallery-next aria-label="Next photo">›</button><span class="gallery-count" id="gallery-count" role="status" aria-live="polite">1 / ${images.length}</span>`:""}</div>`:`<div class="detail-art" style="${tile(p.color)}"><span aria-hidden="true">${esc(p.emoji)}</span></div>`;
-  $("#product-dialog").innerHTML=`<div class="detail-top"><span>${p.tag?esc(p.tag):"Product details"}</span><button class="x" type="button" data-detail-close aria-label="Close product details">×</button></div><div class="detail-layout">${gallery}<div class="detail-info"><small class="category">${esc(p.cat)}</small><h2 id="detail-title">${esc(p.name)}</h2><strong class="detail-price">${fmt(p.price)}</strong><div class="detail-stock" id="detail-stock"></div><div class="detail-qty"><span>Quantity</span><button type="button" data-detail-minus aria-label="Decrease quantity">−</button><output id="detail-quantity" aria-live="polite"></output><button type="button" data-detail-plus aria-label="Increase quantity">+</button></div><button type="button" class="detail-add" data-detail-add></button><p class="detail-status" id="detail-status" role="status" aria-live="polite"></p></div></div>`;
+  const name=localeName(p);
+  const gallery=images.length?`<div class="detail-gallery" style="${tile(p.color)}"><div class="gallery-track" id="detail-gallery" role="region" aria-label="${escAttr(t("viewDetails")+" "+name)}" tabindex="0">${images.map((image,index)=>`<img class="gallery-photo" src="${escAttr(image)}" alt="${escAttr(name+", "+t("photoLabel")+" "+(index+1)+" / "+images.length)}" loading="${index?"lazy":"eager"}">`).join("")}</div>${images.length>1?`<button class="gallery-nav prev" type="button" data-gallery-prev aria-label="${t("previousPhoto")}" disabled>‹</button><button class="gallery-nav next" type="button" data-gallery-next aria-label="${t("nextPhoto")}">›</button><span class="gallery-count" id="gallery-count" role="status" aria-live="polite">1 / ${images.length}</span>`:""}</div>`:`<div class="detail-art" style="${tile(p.color)}"><span aria-hidden="true">${esc(p.emoji)}</span></div>`;
+  $("#product-dialog").innerHTML=`<div class="detail-top"><span>${p.tag?esc(localeTag(p.tag)):t("productDetails")}</span><button class="x" type="button" data-detail-close aria-label="${t("closeDetails")}">×</button></div><div class="detail-layout">${gallery}<div class="detail-info"><small class="category">${esc(localeCategory(p.cat))}</small><h2 id="detail-title">${esc(name)}</h2><strong class="detail-price">${fmt(p.price)}</strong><div class="detail-stock" id="detail-stock"></div><div class="detail-qty"><span>${t("quantity")}</span><button type="button" data-detail-minus aria-label="${t("removeOne")}">−</button><output id="detail-quantity" aria-live="polite"></output><button type="button" data-detail-plus aria-label="${t("addOne")}">+</button></div><button type="button" class="detail-add" data-detail-add></button><p class="detail-status" id="detail-status" role="status" aria-live="polite"></p></div></div>`;
   $("#product-dialog").setAttribute("aria-labelledby","detail-title");
   updateProductDetail(message);
   if(images.length>1){$("#detail-gallery").addEventListener("scroll",updateGalleryControls,{passive:true});updateGalleryControls()}
@@ -212,12 +238,12 @@ function updateProductDetail(message=""){
   const p=P.find(x=>x.id===detailId);if(!p)return;
   const remaining=Math.max(0,p.stock-(cart[p.id]||0));
   if(remaining&&detailQty>remaining)detailQty=remaining;
-  $("#detail-stock").textContent=remaining?`${remaining} available`:"Sold out";
+  $("#detail-stock").textContent=remaining?`${remaining} ${t("available")}`:t("soldOut");
   $("#detail-quantity").textContent=detailQty;
   $("[data-detail-minus]").disabled=detailQty<=1;
   $("[data-detail-plus]").disabled=detailQty>=remaining;
   $("[data-detail-add]").disabled=remaining<1;
-  $("[data-detail-add]").textContent=`Add to cart · ${fmt(p.price*detailQty)}`;
+  $("[data-detail-add]").textContent=`${t("addToCart")} · ${fmt(p.price*detailQty)}`;
   $("#detail-status").textContent=message;
 }
 function openProduct(id){detailId=id;detailQty=1;renderProductDetail();$("#product-dialog").showModal()}
@@ -240,44 +266,44 @@ function drawer(on){
 function render(){
   badge();save();const b=$("#body"),f=$("#foot"),L=lines();
   if(view=="cart"){
-    $("#dt").textContent="Your cart";
-    b.innerHTML=L.length?L.map(({p,q})=>`<div class="item"><div class="t" style="${tile(p.color)}">${esc(p.emoji)}</div><div><b>${esc(p.name)}</b><div class="qty"><button data-m="${escAttr(p.id)}" aria-label="Remove one">−</button>${q}<button data-p="${escAttr(p.id)}" aria-label="Add one">+</button></div></div><b>${fmt(p.price*q)}</b></div>`).join(""):`<p style="color:var(--muted)">Your cart is empty. Pick something you love from the shop.</p>`;
-    f.innerHTML=L.length?`<div class="sum"><span>Subtotal</span><span>${fmt(sub())}</span></div><div class="sum"><span>Delivery</span><span>${sub()>=CFG.freeOver?"Free":"Added at checkout"}</span></div><button class="btn gold" style="width:100%;margin-top:10px" data-go="checkout">Checkout</button>`:`<button class="btn" style="width:100%" data-go="close">Continue shopping</button>`;
+    $("#dt").textContent=t("yourCart");
+    b.innerHTML=L.length?L.map(({p,q})=>`<div class="item"><div class="t" style="${tile(p.color)}">${esc(p.emoji)}</div><div><b>${esc(localeName(p))}</b><div class="qty"><button data-m="${escAttr(p.id)}" aria-label="${t("removeOne")}">−</button>${q}<button data-p="${escAttr(p.id)}" aria-label="${t("addOne")}">+</button></div></div><b>${fmt(p.price*q)}</b></div>`).join(""):`<p style="color:var(--muted)">${t("emptyCart")}</p>`;
+    f.innerHTML=L.length?`<div class="sum"><span>${t("subtotal")}</span><span>${fmt(sub())}</span></div><div class="sum"><span>${t("deliveryFee")}</span><span>${sub()>=CFG.freeOver?t("free"):t("addedAtCheckout")}</span></div><button class="btn gold" style="width:100%;margin-top:10px" data-go="checkout">${t("checkout")}</button>`:`<button class="btn" style="width:100%" data-go="close">${t("continueShopping")}</button>`;
   }else if(view=="checkout"){
-    $("#dt").textContent="Checkout";
+    $("#dt").textContent=t("checkout");
     if(CFG.paymentProviderAvailable===false||(!CFG.partners||!CFG.partners.length)){
-      b.innerHTML='<p class="err" role="alert">Payment services are temporarily unavailable. You can keep browsing, but checkout cannot be completed right now.</p>';
-      f.innerHTML='<button class="btn gold" style="width:100%" data-go="close">Continue shopping</button><button class="btn ghost" style="width:100%;margin:8px 0 0" data-go="cart">Back to cart</button>';
+      b.innerHTML=`<p class="err" role="alert">${t("paymentUnavailable")}</p>`;
+      f.innerHTML=`<button class="btn gold" style="width:100%" data-go="close">${t("continueShopping")}</button><button class="btn ghost" style="width:100%;margin:8px 0 0" data-go="cart">${t("backToCart")}</button>`;
     }else{
     const mo=CFG.partners.filter(p=>p.transType=="MOMO"),cd=CFG.partners.filter(p=>p.transType=="CARD");
     if(method=="momo"&&!mo.length)method="card";
-    const l=method=="momo"?mo:cd,sel=l.length>1?`<label for="pp">${method=="momo"?"Network":"Card type"}</label><select id="pp">${l.map(p=>`<option value="${escAttr(p.paypartnerCode)}">${esc(p.paypartnerCode)}</option>`).join("")}</select>`:`<input type="hidden" id="pp" value="${l[0]?escAttr(l[0].paypartnerCode):""}">`;
-    b.innerHTML=`<label for="n">Full name</label><input id="n" autocomplete="name"><label for="ph">Phone number</label><input id="ph" type="tel" autocomplete="tel" placeholder="024 000 0000"><label for="ad">Delivery address</label><input id="ad" autocomplete="street-address" placeholder="House number, street, area">
-    <label>Delivery</label><div class="opts">${Object.entries(CFG.delivery).map(([k,d])=>`<button class="opt" data-s="${escAttr(k)}" aria-pressed="${ship==k}">${esc(d.label)}<small>${sub()>=CFG.freeOver?"Free":fmt(d.fee)}${d.note?", "+esc(d.note):""}</small></button>`).join("")}</div>
-    <label>Payment</label><div class="opts">${mo.length?`<button class="opt" data-pm="momo" aria-pressed="${method=="momo"}">Mobile Money</button>`:""}${cd.length?`<button class="opt" data-pm="card" aria-pressed="${method=="card"}">Card</button>`:""}</div>${sel}
-    ${method=="momo"?`<label for="mm">Mobile Money number</label><input id="mm" type="tel" placeholder="024 000 0000">`:`<label for="ch">Name on card</label><input id="ch" autocomplete="cc-name"><label for="cn">Card number</label><input id="cn" inputmode="numeric" autocomplete="cc-number" maxlength="19"><div class="opts"><div><label for="ce">Expiry</label><input id="ce" placeholder="MM/YY" maxlength="5" autocomplete="cc-exp"></div><div><label for="cc">CVC</label><input id="cc" inputmode="numeric" maxlength="4" autocomplete="cc-csc"></div></div>`}
+    const l=method=="momo"?mo:cd,sel=l.length>1?`<label for="pp">${method=="momo"?t("network"):t("cardType")}</label><select id="pp">${l.map(p=>`<option value="${escAttr(p.paypartnerCode)}">${esc(p.paypartnerCode)}</option>`).join("")}</select>`:`<input type="hidden" id="pp" value="${l[0]?escAttr(l[0].paypartnerCode):""}">`;
+    b.innerHTML=`<label for="n">${t("fullName")}</label><input id="n" autocomplete="name"><label for="ph">${t("phone")}</label><input id="ph" type="tel" autocomplete="tel" placeholder="024 000 0000"><label for="ad">${t("address")}</label><input id="ad" autocomplete="street-address">
+    <label>${t("deliveryFee")}</label><div class="opts">${Object.entries(CFG.delivery).map(([k,d])=>`<button class="opt" data-s="${escAttr(k)}" aria-pressed="${ship==k}">${esc(localeDeliveryLabel(k))}<small>${sub()>=CFG.freeOver?t("free"):fmt(d.fee)}${d.note?", "+esc(d.note):""}</small></button>`).join("")}</div>
+    <label>${t("paymentTrust")}</label><div class="opts">${mo.length?`<button class="opt" data-pm="momo" aria-pressed="${method=="momo"}">${t("mobileMoney")}</button>`:""}${cd.length?`<button class="opt" data-pm="card" aria-pressed="${method=="card"}">${t("card")}</button>`:""}</div>${sel}
+    ${method=="momo"?`<label for="mm">${t("momoNumber")}</label><input id="mm" type="tel" placeholder="024 000 0000">`:`<label for="ch">${t("cardName")}</label><input id="ch" autocomplete="cc-name"><label for="cn">${t("cardNumber")}</label><input id="cn" inputmode="numeric" autocomplete="cc-number" maxlength="19"><div class="opts"><div><label for="ce">${t("expiry")}</label><input id="ce" placeholder="MM/YY" maxlength="5" autocomplete="cc-exp"></div><div><label for="cc">${t("cvc")}</label><input id="cc" inputmode="numeric" maxlength="4" autocomplete="cc-csc"></div></div>`}
     <p class="err" id="err" role="alert"></p>`;
-    f.innerHTML=`<div class="sum"><span>Subtotal</span><span>${fmt(sub())}</span></div><div class="sum"><span>Delivery</span><span>${fee()?fmt(fee()):"Free"}</span></div><div class="sum tot"><span>Total</span><span>${fmt(total())}</span></div><button class="btn gold" style="width:100%;margin-top:10px" data-go="pay">Pay ${fmt(total())}</button><button class="btn ghost" style="width:100%;margin:8px 0 0" data-go="cart">Back to cart</button>`;
+    f.innerHTML=`<div class="sum"><span>${t("subtotal")}</span><span>${fmt(sub())}</span></div><div class="sum"><span>${t("deliveryFee")}</span><span>${fee()?fmt(fee()):t("free")}</span></div><div class="sum tot"><span>${t("total")}</span><span>${fmt(total())}</span></div><button class="btn gold" style="width:100%;margin-top:10px" data-go="pay">${t("pay")} ${fmt(total())}</button><button class="btn ghost" style="width:100%;margin:8px 0 0" data-go="cart">${t("backToCart")}</button>`;
     }
   }else if(view=="auth"){
-    $("#dt").textContent="Verify your card";b.innerHTML='<iframe id="auth" class="tds" title="Card verification" sandbox="allow-forms allow-scripts allow-popups"></iframe>';f.innerHTML="";
+    $("#dt").textContent=t("verifyCard");b.innerHTML=`<iframe id="auth" class="tds" title="${t("verifyCard")}" sandbox="allow-forms allow-scripts allow-popups"></iframe>`;f.innerHTML="";
   }else if(view=="failed"){
-    $("#dt").textContent="Payment not completed";b.innerHTML=`<div class="done"><h2>We could not complete your payment.</h2><p style="color:var(--muted)">${esc(window.reason||"Please try again.")}</p></div>`;f.innerHTML=`<button class="btn gold" style="width:100%" data-go="checkout">Try again</button>`;
+    $("#dt").textContent=t("paymentFailedTitle");b.innerHTML=`<div class="done"><h2>${t("paymentFailed")}</h2><p style="color:var(--muted)">${esc(window.reason||t("pleaseTryAgain"))}</p></div>`;f.innerHTML=`<button class="btn gold" style="width:100%" data-go="checkout">${t("tryAgain")}</button>`;
   }else if(view=="processing"){
-    $("#dt").textContent="Processing";b.innerHTML=`<div class="done"><h2>Confirming your payment…</h2><p style="color:var(--muted)">${esc(window.cardIssue|| (method=="momo"?"Approve the prompt on your phone.":"Checking with your bank."))}</p></div>`;f.innerHTML="";
+    $("#dt").textContent=t("processing");b.innerHTML=`<div class="done"><h2>${t("confirming")}</h2><p style="color:var(--muted)">${esc(window.cardIssue||(method=="momo"?t("approvePhone"):t("checkingBank")))}</p></div>`;f.innerHTML="";
   }else{
-    $("#dt").textContent="Order placed";
-    b.innerHTML=`<div class="done"><div class="ok">✓</div><h2>Thank you, ${esc(window.who||"friend")}.</h2><p>Order <b>${esc(window.oid||"")}</b> is paid and being packed.</p><div class="track"><span class="a">Paid</span><span>Packed</span><span>On the way</span><span>Delivered</span></div><p class="note">We will call you before the rider arrives.</p></div>`;
-    f.innerHTML=`<button class="btn" style="width:100%" data-go="close">Keep shopping</button>`;
+    $("#dt").textContent=t("orderPlaced");
+    b.innerHTML=`<div class="done"><div class="ok">✓</div><h2>${t("thankYou")} ${esc(window.who||"")}</h2><p>Order <b>${esc(window.oid||"")}</b> ${t("paidPacked")}</p><div class="track"><span class="a">${t("paid")}</span><span>${t("packed")}</span><span>${t("onWay")}</span><span>${t("delivered")}</span></div><p class="note">${t("riderCall")}</p></div>`;
+    f.innerHTML=`<button class="btn" style="width:100%" data-go="close">${t("keepShopping")}</button>`;
   }
 }
 async function pay(){
   const v=id=>($(id)&&$(id).value||"").trim(),err=m=>{$("#err").textContent=m};
-  if(!v("#n")||!v("#ad")) return err("Enter your name and delivery address.");
-  if(v("#ph").replace(/\D/g,"").length<10) return err("Enter a valid 10-digit phone number.");
+  if(!v("#n")||!v("#ad")) return err(t("enterNameAddress"));
+  if(v("#ph").replace(/\D/g,"").length<10) return err(t("invalidPhone"));
   let p;
-  if(method=="momo"){if(v("#mm").replace(/\D/g,"").length<10) return err("Enter the 10-digit Mobile Money number.");p={type:"MOMO",paypartnerCode:v("#pp"),msisdn:v("#mm").replace(/\s/g,"")}}
-  else{const c=v("#cn").replace(/\D/g,""),e=v("#ce");if(c.length<13||!/^\d\d\/\d\d$/.test(e)||v("#cc").length<3||!v("#ch")) return err("Check the name, card number, expiry and CVC.");p={type:"CARD",paypartnerCode:v("#pp"),cardNumber:c,cardName:v("#ch"),expMonth:e.slice(0,2),expYear:e.slice(3),cvv:v("#cc")}}
+  if(method=="momo"){if(v("#mm").replace(/\D/g,"").length<10) return err(t("invalidMoMo"));p={type:"MOMO",paypartnerCode:v("#pp"),msisdn:v("#mm").replace(/\s/g,"")}}
+  else{const c=v("#cn").replace(/\D/g,""),e=v("#ce");if(c.length<13||!/^\d\d\/\d\d$/.test(e)||v("#cc").length<3||!v("#ch")) return err(t("invalidCard"));p={type:"CARD",paypartnerCode:v("#pp"),cardNumber:c,cardName:v("#ch"),expMonth:e.slice(0,2),expYear:e.slice(3),cvv:v("#cc")}}
   window.who=v("#n").split(" ")[0];window.cardIssue="";
   const body=JSON.stringify({items:lines().map(l=>({id:l.p.id,qty:l.q})),ship,customer:{name:v("#n"),phone:v("#ph"),address:v("#ad")},pay:p});
   view="processing";render();
@@ -324,7 +350,7 @@ document.addEventListener("click",e=>{
   else if(d.galleryPrev!==undefined||d.galleryNext!==undefined){const track=$("#detail-gallery");if(track)track.scrollBy({left:(d.galleryNext!==undefined?1:-1)*track.clientWidth,behavior:"smooth"})}
   else if(d.detailMinus!==undefined){detailQty=Math.max(1,detailQty-1);updateProductDetail()}
   else if(d.detailPlus!==undefined){const p=P.find(x=>x.id===detailId),remaining=p?Math.max(0,p.stock-(cart[p.id]||0)):0;detailQty=Math.min(remaining,detailQty+1);updateProductDetail()}
-  else if(d.detailAdd!==undefined){const p=P.find(x=>x.id===detailId),remaining=p?Math.max(0,p.stock-(cart[p.id]||0)):0;if(p&&detailQty<=remaining){cart[p.id]=(cart[p.id]||0)+detailQty;badge();save();updateProductDetail(`${detailQty} × ${p.name} added to your cart.`)}}
+  else if(d.detailAdd!==undefined){const p=P.find(x=>x.id===detailId),remaining=p?Math.max(0,p.stock-(cart[p.id]||0)):0;if(p&&detailQty<=remaining){cart[p.id]=(cart[p.id]||0)+detailQty;badge();save();updateProductDetail(`${detailQty} × ${localeName(p)} ${t("cartAdded")}`)}}
   else if(d.c){cat=d.c;chips();grid()}
   else if(d.a!==undefined){{const q=P.find(x=>x.id==d.a);if((cart[d.a]||0)<q.stock)cart[d.a]=(cart[d.a]||0)+1}badge();save();const o=t.textContent;t.textContent="Added ✓";setTimeout(()=>t.textContent=o,900);}
   else if(d.p!==undefined){const q=P.find(x=>x.id==d.p);if(cart[d.p]<q.stock)cart[d.p]++;render()}
@@ -350,7 +376,7 @@ document.addEventListener("keydown",e=>{
     else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}
   }
 });
-fetch("/api/catalog").then(r=>r.ok?r.json():Promise.reject()).then(c=>{CFG=c;P=Array.isArray(c.products)?c.products:[];ship=Object.keys(c.delivery||{})[0]||"accra";for(const k of Object.keys(cart))if(!P.find(x=>x.id==k))delete cart[k];$("#fo").textContent=fmt(c.freeOver);chips();grid();badge()}).catch(()=>{$("#grid").innerHTML='<p role="alert">The shop could not load. Please refresh the page.</p>';$("#fo").textContent=""});
+fetch("/api/catalog").then(r=>r.ok?r.json():Promise.reject()).then(c=>{CFG=c;P=Array.isArray(c.products)?c.products:[];ship=Object.keys(c.delivery||{})[0]||"accra";for(const k of Object.keys(cart))if(!P.find(x=>x.id==k))delete cart[k];$("#fo").textContent=fmt(c.freeOver);applyTranslations();chips();grid();badge()}).catch(()=>{$("#grid").innerHTML=`<p role="alert">${t("loadError")}</p>`;$("#fo").textContent=""});
 </script>
 </body>
 </html>
