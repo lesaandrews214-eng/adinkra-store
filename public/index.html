@@ -376,7 +376,8 @@ document.addEventListener("keydown",e=>{
     else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}
   }
 });
-fetch("/api/catalog").then(r=>r.ok?r.json():Promise.reject()).then(c=>{CFG=c;P=Array.isArray(c.products)?c.products:[];ship=Object.keys(c.delivery||{})[0]||"accra";for(const k of Object.keys(cart))if(!P.find(x=>x.id==k))delete cart[k];$("#fo").textContent=fmt(c.freeOver);applyTranslations();chips();grid();badge()}).catch(()=>{$("#grid").innerHTML=`<p role="alert">${t("loadError")}</p>`;$("#fo").textContent=""});
+const previewId=new URLSearchParams(location.search).get("preview");
+fetch("/api/catalog",{cache:"no-store"}).then(r=>r.ok?r.json():Promise.reject()).then(c=>{CFG=c;P=Array.isArray(c.products)?c.products:[];ship=Object.keys(c.delivery||{})[0]||"accra";for(const k of Object.keys(cart))if(!P.find(x=>x.id==k))delete cart[k];$("#fo").textContent=fmt(c.freeOver);applyTranslations();chips();grid();badge();if(previewId&&P.some(p=>p.id===previewId)){$("#shop").scrollIntoView();openProduct(previewId)}}).catch(()=>{$("#grid").innerHTML=`<p role="alert">${t("loadError")}</p>`;$("#fo").textContent=""});
 </script>
 </body>
 </html>

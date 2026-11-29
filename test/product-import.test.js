@@ -78,8 +78,36 @@ test('shop owners can bulk-update products by id or SKU without replacing images
     });
     const { token } = await ownerLogin.json();
     const headers = { authorization: `Bearer ${token}` };
+    const newProductResponse = await jsonPost('/api/owner/products', {
+      name: 'Visible Test Product',
+      cat: 'Test',
+      price: 25,
+      stock: 5,
+      emoji: '🎁'
+    }, token);
+    assert.equal(newProductResponse.status, 200);
+    const newProduct = await newProductResponse.json();
+    const catalog = await (await fetch(`${base}/api/catalog`)).json();
+    assert.equal(catalog.products[0].id, newProduct.id);
+    assert.equal(catalog.products.find(item => item.id === newProduct.id).emoji, '🎁');
+
+    const hideProduct = await fetch(`${base}/api/owner/products/${newProduct.id}`, {
+      method: 'PUT',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ active: false })
+    });
+    assert.equal(hideProduct.status, 200);
+    const hiddenCatalog = await (await fetch(`${base}/api/catalog`)).json();
+    assert.equal(hiddenCatalog.products.some(item => item.id === newProduct.id), false);
+    const restoreProduct = await fetch(`${base}/api/owner/products/${newProduct.id}`, {
+      method: 'PUT',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ active: true })
+    });
+    assert.equal(restoreProduct.status, 200);
+
     const products = await (await fetch(`${base}/api/owner/products`, { headers })).json();
-    const product = products[0];
+    const product = products.find(item => item.id !== newProduct.id);
     assert.ok(product, 'shop has a product to update');
 
     const image = await fetch(`${base}/api/owner/products/${product.id}/image`, {

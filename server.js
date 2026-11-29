@@ -21,6 +21,7 @@ try {
 }
 const countryCode = E.COUNTRY_CODE.trim(), languageId = E.LANGUAGE_ID.trim().toLowerCase();
 const cat = JSON.parse(fs.readFileSync(path.join(dir, 'catalog.json'), 'utf8'));
+const seedProductIds = new Set(cat.products.map(p => p.id));
 const DB = E.DB_PATH || './data/db.json', FINAL = ['SUCCESSFUL', 'FAILED', 'EXPIRED', 'CANCELLED'];
 let db = { records: {}, accounts: {} };
 try { db = JSON.parse(fs.readFileSync(DB, 'utf8')); } catch {}
@@ -223,7 +224,11 @@ app.use('/uploads', express.static(UP));
 app.use(express.static(path.join(dir, 'public')));
 
 app.get('/api/catalog', async (_q, res) => {
-  const products = Object.values(db.products).filter(p => p.active).map(({ id, name, cat, price, stock, emoji, color, tag, image, images }) => ({ id, name, cat, price, stock, emoji, color, tag, image, images: Array.isArray(images) && images.length ? images : image ? [image] : [] }));
+  res.set('Cache-Control', 'no-store');
+  const products = Object.values(db.products).filter(p => p.active).sort((a, b) => {
+    const seedOrder = Number(seedProductIds.has(a.id)) - Number(seedProductIds.has(b.id));
+    return seedOrder || (b.createdAt || 0) - (a.createdAt || 0);
+  }).map(({ id, name, cat, price, stock, emoji, color, tag, image, images }) => ({ id, name, cat, price, stock, emoji, color, tag, image, images: Array.isArray(images) && images.length ? images : image ? [image] : [] }));
   let availablePartners = [];
   let paymentProviderAvailable = true;
   try {
@@ -383,7 +388,7 @@ const receiveProductUpload = (req, res, next) => productUpload(req, res, e => {
 });
 app.get('/api/owner/products', auth, own, (req, res) => res.json(Object.values(db.products).filter(p => p.tenantId === req.who.t)));
 app.post('/api/owner/products', auth, own, (req, res) => {
-  try { const data = fields(req.body); assertUniqueSku(req.who.t, data.sku); const id = 'p' + crypto.randomBytes(4).toString('hex'); db.products[id] = { id, tenantId: req.who.t, color: palette[Math.floor(Math.random() * palette.length)], image: '', images: [], ...data }; save(); res.json(db.products[id]); } catch (e) { bad(res, e); }
+  try { const data = fields(req.body); assertUniqueSku(req.who.t, data.sku); const id = 'p' + crypto.randomBytes(4).toString('hex'); db.products[id] = { id, tenantId: req.who.t, createdAt: Date.now(), color: palette[Math.floor(Math.random() * palette.length)], image: '', images: [], ...data }; save(); res.json(db.products[id]); } catch (e) { bad(res, e); }
 });
 app.put('/api/owner/products/:id', auth, own, (req, res) => {
   const p = db.products[req.params.id]; if (!p || p.tenantId !== req.who.t) return res.sendStatus(404);
