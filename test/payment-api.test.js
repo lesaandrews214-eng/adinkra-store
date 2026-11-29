@@ -9,7 +9,7 @@ import test from 'node:test';
 
 const root = path.resolve(new URL('..', import.meta.url).pathname);
 
-test('payment integration keeps uncertain operations pending and avoids duplicate transfer calls', async () => {
+test('shop payout registration and payment integration avoid duplicate transfer calls', async () => {
   let partnerSearch, collectionAttempts = 0, transferAttempts = 0;
   const provider = createServer(async (req, res) => {
     let text = '';
@@ -20,7 +20,10 @@ test('payment integration keeps uncertain operations pending and avoids duplicat
       res.end(JSON.stringify({ isSuccess: true, developerJwtToken: 'local-test-token' }));
     } else if (req.url === '/api/partners/search') {
       partnerSearch = body;
-      res.end(JSON.stringify([{ paypartnerCode: 'LOCAL_MOMO', transType: 'MOMO' }]));
+      res.end(JSON.stringify([
+        { paypartnerCode: 'LOCAL_MOMO', transType: 'MOMO' },
+        { paypartnerCode: 'LOCAL_BANK', transType: 'BANK' }
+      ]));
     } else if (req.url === '/api/vas/kyc') {
       res.end(JSON.stringify({ isSuccess: true, accountName: 'Local Test Wallet' }));
     } else if (req.url === '/api/transactions/collection') {
@@ -133,6 +136,49 @@ test('payment integration keeps uncertain operations pending and avoids duplicat
       body: JSON.stringify({ adminKey: 'local-test-admin-key' })
     });
     const { token } = await login.json();
+    const shopCreation = await fetch(`${base}/api/owner/shops`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Local Test Shop',
+        email: 'owner@example.invalid',
+        password: 'local-owner-password',
+        account: { paypartnerCode: 'LOCAL_MOMO', accountNo: '0000000000' }
+      })
+    });
+    assert.equal(shopCreation.status, 200);
+    const shop = await shopCreation.json();
+    const shops = await fetch(`${base}/api/owner/shops`, { headers: { authorization: `Bearer ${token}` } });
+    const createdShop = (await shops.json()).find(item => item.id === shop.id);
+    assert.equal(createdShop.account.accountName, 'Local Test Wallet');
+    assert.equal(createdShop.account.accountNo, '****0000');
+
+    const bankShopCreation = await fetch(`${base}/api/owner/shops`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Local Bank Shop',
+        email: 'bank-owner@example.invalid',
+        password: 'local-owner-password',
+        account: { paypartnerCode: 'LOCAL_BANK', accountNo: '1234567890', accountName: 'Local Bank Owner' }
+      })
+    });
+    assert.equal(bankShopCreation.status, 200);
+    const bankShop = await bankShopCreation.json();
+    const shopList = await (await fetch(`${base}/api/owner/shops`, { headers: { authorization: `Bearer ${token}` } })).json();
+    assert.equal(shopList.find(item => item.id === bankShop.id).account.accountName, 'Local Bank Owner');
+    assert.equal(shopList.find(item => item.id === bankShop.id).account.accountNo, '****7890');
+
+    const ownerLogin = await fetch(`${base}/api/owner/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'owner@example.invalid', password: 'local-owner-password' })
+    });
+    assert.equal(ownerLogin.status, 200);
+    const { token: ownerToken } = await ownerLogin.json();
+    const ownerMe = await fetch(`${base}/api/owner/me`, { headers: { authorization: `Bearer ${ownerToken}` } });
+    assert.equal((await ownerMe.json()).account.accountName, 'Local Test Wallet');
+
     const account = await fetch(`${base}/api/owner/account`, {
       method: 'PUT',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },

@@ -320,6 +320,18 @@ const ownerKey = req => req.who.t === '*' ? 'platform' : 'tenant:' + req.who.t;
 const mask = o => { const a = db.accounts[o]; return a ? { paypartnerCode: a.paypartnerCode, accountName: a.accountName, accountNo: '****' + a.accountNo.slice(-4) } : null; };
 const tries = {}, palette = ['#e2a52c', '#b3261e', '#0e3b2e', '#6b2d5c', '#4a6fa5', '#c97b2a', '#2f7d6d', '#5a4fcf'];
 const bad = (res, e) => res.status(400).json({ error: e.message });
+async function payoutAccount({ paypartnerCode, accountNo, accountName }) {
+  const p = (await partners()).find(x => x.paypartnerCode === paypartnerCode && ['MOMO', 'BANK'].includes(x.transType));
+  if (!p || !accountNo) throw new Error('Choose an Eganow network and enter the wallet or bank account number.');
+  let name = accountName;
+  if (p.transType === 'MOMO') {
+    const k = await eg('/api/vas/kyc', { paypartnerCode, accountNoOrCardNoOrMSISDN: accountNo, languageId, countryCode });
+    if (!k.ok || !k.data.isSuccess) throw new Error('We could not verify that wallet number.');
+    name = k.data.accountName;
+  }
+  if (!name) throw new Error('Enter the account name exactly as the bank has it.');
+  return { paypartnerCode, accountNo: String(accountNo), accountName: name, type: p.transType };
+}
 
 app.post('/api/owner/login', (req, res) => {
   const a = tries[req.ip] = (tries[req.ip] || []).filter(t => t > Date.now() - 9e5);
@@ -339,17 +351,8 @@ app.get('/api/owner/partners', auth, async (_q, res) => {
 });
 app.put('/api/owner/account', auth, async (req, res) => {
   try {
-    const { paypartnerCode, accountNo, accountName } = req.body;
-    const p = (await partners()).find(x => x.paypartnerCode === paypartnerCode && ['MOMO', 'BANK'].includes(x.transType));
-    if (!p || !accountNo) throw new Error('Choose an Eganow network and enter the wallet or bank account number.');
-    let name = accountName;
-    if (p.transType === 'MOMO') {
-      const k = await eg('/api/vas/kyc', { paypartnerCode, accountNoOrCardNoOrMSISDN: accountNo, languageId, countryCode });
-      if (!k.ok || !k.data.isSuccess) throw new Error('We could not verify that wallet number.');
-      name = k.data.accountName;
-    }
-    if (!name) throw new Error('Enter the account name exactly as the bank has it.');
-    db.accounts[ownerKey(req)] = { paypartnerCode, accountNo: String(accountNo), accountName: name, type: p.transType }; save();
+    db.accounts[ownerKey(req)] = await payoutAccount(req.body);
+    save();
     res.json(mask(ownerKey(req)));
   } catch (e) { bad(res, e); }
 });
@@ -412,12 +415,18 @@ app.put('/api/owner/orders/:id', auth, (req, res) => {
 
 // platform admin: shops, delivery rules, platform payout
 app.get('/api/owner/shops', auth, adminOnly, (_q, res) => res.json(Object.values(db.tenants).map(({ id, name, email }) => ({ id, name, email, account: mask('tenant:' + id) }))));
-app.post('/api/owner/shops', auth, adminOnly, (req, res) => {
+app.post('/api/owner/shops', auth, adminOnly, async (req, res) => {
   const { name, email, password, demo } = req.body, em = String(email || '').trim().toLowerCase();
   if (!String(name || '').trim() || !em.includes('@') || String(password || '').length < 8) return bad(res, new Error('Enter a shop name, an email and a password of at least 8 characters.'));
   if (Object.values(db.tenants).some(s => s.email === em)) return bad(res, new Error('That email already has a shop.'));
+  let account = null;
+  if (req.body.account?.accountNo || req.body.account?.accountName) {
+    try { account = await payoutAccount(req.body.account); }
+    catch (e) { return bad(res, e); }
+  }
   const id = String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) + '-' + crypto.randomBytes(2).toString('hex');
   db.tenants[id] = { id, name: String(name).trim(), email: em, pass: hash(String(password)) };
+  if (account) db.accounts['tenant:' + id] = account;
   if (demo) for (const p of Object.values(db.products)) if (p.tenantId === '*seed*') p.tenantId = id;
   save(); res.json({ id });
 });
