@@ -276,6 +276,13 @@ async function settle(rec) {
 const app = express(); app.set('trust proxy', 1); app.use((req, res, next) => req.path.endsWith('/image') ? next() : express.json({ limit: '20kb' })(req, res, next));
 app.use('/uploads', express.static(UP));
 app.use('/vendor/leaflet', express.static(path.join(dir, 'node_modules/leaflet/dist')));
+const reactBuild = path.join(dir, 'dist');
+app.use('/app', express.static(reactBuild));
+app.get(['/app', '/app/*'], (req, res) => {
+  const entry = path.join(reactBuild, 'index.html');
+  if (!fs.existsSync(entry)) return res.status(404).send('The React app has not been built. Run npm run build.');
+  res.sendFile(entry);
+});
 app.use(express.static(path.join(dir, 'public')));
 
 app.get('/api/maps/search', async (req, res) => {

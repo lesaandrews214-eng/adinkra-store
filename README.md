@@ -1,11 +1,13 @@
 # Adinkra & Co. storefront with Eganow payments and a no-code dashboard
 
-Node 18+ web service. Storefront at `/`, shop dashboard at `/dashboard.html`.
+Node 18+ web service. The existing storefront remains at `/`, the shop dashboard is at `/dashboard.html`, and the responsive React storefront is at `/app/`.
 
 ## Setup (once)
 1. Copy `.env.example` to `.env` and set every value. Set `EGANOW_BASE_URL` to the production API base Eganow provided for your account; this app does not supply a default API host or credentials. Do not use the documentation sandbox URL or sandbox credentials for live payments. Set `COUNTRY_CODE` and `LANGUAGE_ID` to the values required by your Eganow account; language codes are sent lowercase. Use a long random `SESSION_SECRET` and a private `ADMIN_API_KEY`.
-2. `npm install && node --env-file=.env server.js`
+2. `npm ci && npm run build && node --env-file=.env server.js`
 3. Deploy on Render as a Web Service with a persistent disk; set `DB_PATH` (for example `/var/data/db.json`). Product photos are stored beside it.
+
+For frontend development, run the API in one terminal with `node --env-file=.env server.js` and the Vite server in another with `npm run dev`. Open `http://localhost:5173/app/`; API, uploaded-image, and localization requests are proxied to Express on port 3000. The React storefront includes localized catalog browsing, a variant-aware cart, delivery or pickup checkout, map pins, and Mobile Money/card payment states. The existing `/` storefront and owner/admin dashboard remain available.
 
 ## Running the platform (no code)
 - **You (platform admin):** sign in at `/dashboard.html` with the admin key. Create a shop for each owner (name, email, temporary password), optionally add the owner's Eganow payout account during shop setup, set delivery fees and the free-delivery level, configure the platform Eganow wallet destination, and transfer platform funds through Eganow. Mobile Money accounts are verified during setup; owners can also configure their payout account later.
@@ -34,7 +36,7 @@ docker run --name adinkra-store \
   adinkra-store
 ```
 
-Open `http://127.0.0.1:3000/` for the storefront and `http://127.0.0.1:3000/dashboard.html` for product management.
+Open `http://127.0.0.1:3000/` for the existing storefront, `http://127.0.0.1:3000/dashboard.html` for product management, and `http://127.0.0.1:3000/app/` for the React storefront.
 
 ### Deploying on Railway
 

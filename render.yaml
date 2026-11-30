@@ -2,7 +2,7 @@ services:
   - type: web
     name: adinkra-store
     runtime: node
-    buildCommand: npm install
+    buildCommand: npm ci && npm run build
     startCommand: node server.js
     envVars:
       - {key: EGANOW_BASE_URL, sync: false}
