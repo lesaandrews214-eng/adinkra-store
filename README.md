@@ -40,6 +40,6 @@ Open `http://127.0.0.1:3000/` for the storefront and `http://127.0.0.1:3000/dash
 
 Deploy this repository as a Docker service so Railway builds the `Dockerfile`. Add a Railway Volume to the service with mount path `/app/data`, then set `DB_PATH=/app/data/db.json` in the service variables. The volume preserves the database and uploaded product photos across deployments.
 
-Set the remaining required variables in Railway's service variables. Set `PUBLIC_URL` to the public HTTPS domain Railway assigns to the service, without a trailing slash. Do not put credentials in `.env.example` or commit a real `.env` file.
+Set the remaining required variables in Railway's service variables. Set `PUBLIC_URL` to the public HTTPS domain Railway assigns to the service, without a trailing slash. Checkout sends Eganow `${PUBLIC_URL}/api/callback/eganow` as its callback URL, so this endpoint must be publicly reachable. Do not put credentials in `.env.example` or commit a real `.env` file.
 
 For payments, enter only the production Eganow base URL and credentials issued for your merchant account in Railway's private service variables. The API host and credentials are read from environment variables; never place them in source code or commit them.

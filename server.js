@@ -385,7 +385,7 @@ app.post('/api/checkout', async (req, res) => {
       createdAt: Date.now()
     }; save();
     const r = await eg(isCard ? '/api/transactions/card/collect' : '/api/transactions/collection', {
-      paypartnerCode: pay.paypartnerCode, amount: pr.total, accountNoOrCardNoOrMSISDN: isCard ? pay.cardNumber : pay.msisdn,
+      paypartnerCode: pay.paypartnerCode, amount: String(pr.total), accountNoOrCardNoOrMSISDN: isCard ? pay.cardNumber : pay.msisdn,
       accountName: isCard ? pay.cardName : customer.name, transactionId: id, narration: 'Order ' + id.slice(0, 8), transCurrencyIso: E.CURRENCY,
       expiryDateMonth: isCard ? Number(pay.expMonth) : 0, expiryDateYear: isCard ? Number(pay.expYear) : 0, cvv: isCard ? String(pay.cvv) : '',
       languageId, callback: pub + '/api/callback/eganow' });

@@ -6,11 +6,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
-const root = path.resolve(new URL('..', import.meta.url).pathname);
+const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 test('shop payout registration and payment integration avoid duplicate transfer calls', async () => {
-  let partnerSearch, collectionAttempts = 0, transferAttempts = 0, pickupAmount;
+  let partnerSearch, collectionPayload, collectionAttempts = 0, transferAttempts = 0, pickupAmount;
   const provider = createServer(async (req, res) => {
     let text = '';
     for await (const chunk of req) text += chunk;
@@ -28,6 +29,7 @@ test('shop payout registration and payment integration avoid duplicate transfer 
       res.end(JSON.stringify({ isSuccess: true, accountName: 'Local Test Wallet' }));
     } else if (req.url === '/api/transactions/collection') {
       collectionAttempts++;
+      collectionPayload = body;
       res.statusCode = collectionAttempts === 1 ? 503 : [3, 4].includes(collectionAttempts) ? 200 : 400;
       if (collectionAttempts === 3) pickupAmount = body.amount;
       res.end(JSON.stringify(collectionAttempts === 1
@@ -130,6 +132,8 @@ test('shop payout registration and payment integration avoid duplicate transfer 
     const result = await checkout.json();
     assert.equal(checkout.status, 202);
     assert.equal(result.status, 'PENDING');
+    assert.equal(typeof collectionPayload.amount, 'string');
+    assert.equal(collectionPayload.callback, 'https://store.example.invalid/api/callback/eganow');
 
     const orderResponse = await fetch(`${base}/api/orders/${result.orderId}`);
     assert.equal((await orderResponse.json()).status, 'PENDING');
@@ -235,7 +239,7 @@ test('shop payout registration and payment integration avoid duplicate transfer 
     const pickupOrder = await pickupCheckout.json();
     assert.equal(pickupCheckout.status, 200);
     assert.equal(pickupOrder.status, 'SUCCESSFUL');
-    assert.equal(pickupAmount, shopProduct.price);
+    assert.equal(pickupAmount, String(shopProduct.price));
     const ownerOrders = await (await fetch(`${base}/api/owner/orders`, { headers: { authorization: `Bearer ${ownerToken}` } })).json();
     const savedPickupOrder = ownerOrders.find(order => order.id === pickupOrder.orderId);
     assert.ok(savedPickupOrder);
