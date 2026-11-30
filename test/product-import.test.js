@@ -81,6 +81,8 @@ test('shop owners can bulk-update products and check out size/color variants', a
     });
     const { token } = await ownerLogin.json();
     const headers = { authorization: `Bearer ${token}` };
+    const ownerProfile = await fetch(`${base}/api/owner/me`, { headers });
+    assert.equal((await ownerProfile.json()).shopId, (await shopResponse.clone().json()).id);
     const variantResponse = await jsonPost('/api/owner/products', {
       name: 'Variant Test Shirt',
       cat: 'Test',
@@ -100,8 +102,10 @@ test('shop owners can bulk-update products and check out size/color variants', a
     const variantProduct = await variantResponse.json();
     assert.equal(variantProduct.stock, 10);
     const variantCatalog = (await (await fetch(`${base}/api/catalog`)).json()).products.find(item => item.id === variantProduct.id);
+    const publicCatalog = await (await fetch(`${base}/api/catalog`)).json();
     assert.equal(variantCatalog.description, 'A short product note.');
     assert.equal(variantCatalog.shopName, 'Import Test Shop');
+    assert.ok(publicCatalog.shops.some(item => item.id === variantProduct.tenantId && item.name === 'Import Test Shop'));
     assert.deepEqual(variantCatalog.sizes, ['S', 'M']);
     assert.equal(variantCatalog.variants.length, 4);
 

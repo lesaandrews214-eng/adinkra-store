@@ -341,6 +341,8 @@ app.get('/api/catalog', async (_q, res) => {
     variants: Array.isArray(variants) ? variants.map(({ size, color, stock }) => ({ size, color, stock })) : [],
     images: Array.isArray(images) && images.length ? images : image ? [image] : []
   }));
+  const shops = Object.entries(db.tenants).map(([id, tenant]) => ({ id, name: tenant.name }));
+  if (Object.values(db.products).some(p => p.tenantId === '*seed*')) shops.push({ id: '*seed*', name: 'Adinkra & Co.' });
   let availablePartners = [];
   let paymentProviderAvailable = true;
   try {
@@ -348,7 +350,7 @@ app.get('/api/catalog', async (_q, res) => {
   } catch (e) {
     paymentProviderAvailable = false;
   }
-  res.json({ ...db.settings, products, currency: E.CURRENCY, partners: availablePartners, paymentProviderAvailable });
+  res.json({ ...db.settings, products, shops, currency: E.CURRENCY, partners: availablePartners, paymentProviderAvailable });
 });
 
 app.post('/api/checkout', async (req, res) => {
@@ -484,7 +486,7 @@ app.post('/api/owner/login', (req, res) => {
   if (!t) { a.push(Date.now()); return res.status(401).json({ error: 'Wrong login details.' }); }
   res.json({ token: sign({ t, e: Date.now() + 8 * 36e5 }) });
 });
-app.get('/api/owner/me', auth, (req, res) => res.json({ admin: req.who.t === '*', shop: req.who.t === '*' ? 'Platform admin' : db.tenants[req.who.t]?.name, currency: E.CURRENCY, account: mask(ownerKey(req)) }));
+app.get('/api/owner/me', auth, (req, res) => res.json({ admin: req.who.t === '*', shop: req.who.t === '*' ? 'Platform admin' : db.tenants[req.who.t]?.name, shopId: req.who.t === '*' ? null : req.who.t, currency: E.CURRENCY, account: mask(ownerKey(req)) }));
 
 app.get('/api/owner/pickup-location', auth, own, (req, res) => res.json(db.tenants[req.who.t]?.pickupLocation || null));
 app.put('/api/owner/pickup-location', auth, own, (req, res) => {

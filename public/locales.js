@@ -2,6 +2,7 @@ window.I18N = (() => {
   const locales = {
     en: {
       name: "English", shop: "Shop", delivery: "Delivery", cart: "Cart", closeCart: "Close cart",
+      openMenu:"Open navigation",closeMenu:"Close navigation",searchProducts:"Search products",allShops:"All shops",sortProducts:"Sort products",sortFeatured:"Featured",sortPriceLow:"Price: low to high",sortPriceHigh:"Price: high to low",sortName:"Name: A to Z",shopShelfIntro:"Explore products from {shop}.",shopNotFound:"Shop not found",shopNotFoundText:"This shop link may be incorrect or the shop has no active listings.",catalogCount:"{shown} of {total} products",emptyResults:"No products match these filters.",resetFilters:"Clear filters",
       heroTitle: "Dress like home. Walk like the future.", heroText: "African wear, everyday fashion, handmade jewelry and fresh sneakers. Pay with Mobile Money or card and get it delivered to your door.",
       shopCollection: "Shop the collection", howDelivery: "How delivery works", newEdit: "New: Kente Edit", newEditNote: "Hand-woven looks from",
       paymentTrust: "Mobile Money and cards", paymentTrustNote: "Secure checkout", accraTrust: "Same-day in Accra", accraTrustNote: "Nationwide in 2 to 4 days",
@@ -41,6 +42,7 @@ window.I18N = (() => {
     },
     tw: {
       name: "Twi", shop: "Asoɛe", delivery: "Ase mfirii", cart: "Kenteɛ", closeCart: "To kenteɛ mu",
+      openMenu:"Bue menu",closeMenu:"To menu no mu",searchProducts:"Hwehwɛ nneɛma",allShops:"Sotɔɔ nyinaa",sortProducts:"Hyehyɛ nneɛma",sortFeatured:"Nneɛma a wɔapaw",sortPriceLow:"Boɔ: ketewa kɔ kɛse",sortPriceHigh:"Boɔ: kɛse kɔ ketewa",sortName:"Din: A kɔ Z",shopShelfIntro:"Hwɛ nneɛma a ɛwɔ {shop} sotɔɔ mu.",shopNotFound:"Antumi anhu sotɔɔ",shopNotFoundText:"Sotɔɔ link no yɛ mfomso anaa nneɛma nni hɔ.",catalogCount:"Nneɛma {shown} wɔ hɔ wɔ {total} mu",emptyResults:"Nneɛma biara nni hɔ a ɛne wo nhwehwɛmu no hyia.",resetFilters:"Yi nhyehyɛe no fi hɔ",
       heroTitle: "Hyɛ ntama sɛ fie. Nante sɛ daakye.", heroText: "Afrika ntoma, daa atadeɛ, wɔn a wɔyɛ agyiraehyɛdeɛ ne ntoma foforɔ. Fa Mobile Money anaa kaadi tua na wɔde bɛbrɛ wo fie.",
       shopCollection: "Hwɛ nneɛma a ɛwɔ hɔ", howDelivery: "Sɛnea wɔde nneɛma ba", newEdit: "Foforɔ: Kente Edit", newEditNote: "Ntoma a wɔde nsa ayɛ fi",
       paymentTrust: "Mobile Money ne kaadi", paymentTrustNote: "Tɔ a asɔ", accraTrust: "Saa da no wɔ Accra", accraTrustNote: "Wɔ Ghana nyinaa nnansa 2 kosi 4",
@@ -75,6 +77,7 @@ window.I18N = (() => {
       dashboard: "Asoɛe dashboard", signIn: "Kɔ mu", signOut: "Fi mu", language: "Kasa"
     },
     fr: { name:"Français", shop:"Boutique", delivery:"Livraison", cart:"Panier", closeCart:"Fermer le panier",
+      openMenu:"Ouvrir la navigation",closeMenu:"Fermer la navigation",searchProducts:"Rechercher des produits",allShops:"Toutes les boutiques",sortProducts:"Trier les produits",sortFeatured:"À la une",sortPriceLow:"Prix : croissant",sortPriceHigh:"Prix : décroissant",sortName:"Nom : A à Z",shopShelfIntro:"Découvrez les articles de {shop}.",shopNotFound:"Boutique introuvable",shopNotFoundText:"Ce lien est peut-être incorrect ou la boutique n'a aucun article actif.",catalogCount:"{shown} sur {total} produits",emptyResults:"Aucun produit ne correspond à ces filtres.",resetFilters:"Effacer les filtres",
       heroTitle:"Habillez-vous comme chez vous.", heroText:"Vêtements africains, mode quotidienne, bijoux artisanaux et sneakers. Payez avec Mobile Money ou par carte.",
       shopCollection:"Voir la collection", howDelivery:"Comment livrer", newEdit:"Nouvelle sélection Kente", newEditNote:"Créations tissées à partir de",
       paymentTrust:"Mobile Money et cartes", paymentTrustNote:"Paiement sécurisé", accraTrust:"Livraison le jour même à Accra", accraTrustNote:"Partout au Ghana en 2 à 4 jours",
@@ -106,6 +109,7 @@ window.I18N = (() => {
       dashboard:"Tableau de bord",signIn:"Se connecter",signOut:"Se déconnecter",language:"Langue"
     },
     es: { name:"Español", shop:"Tienda", delivery:"Entrega", cart:"Carrito", closeCart:"Cerrar carrito",
+      openMenu:"Abrir navegación",closeMenu:"Cerrar navegación",searchProducts:"Buscar productos",allShops:"Todas las tiendas",sortProducts:"Ordenar productos",sortFeatured:"Destacados",sortPriceLow:"Precio: menor a mayor",sortPriceHigh:"Precio: mayor a menor",sortName:"Nombre: A a Z",shopShelfIntro:"Explora los productos de {shop}.",shopNotFound:"Tienda no encontrada",shopNotFoundText:"El enlace puede ser incorrecto o la tienda no tiene productos activos.",catalogCount:"{shown} de {total} productos",emptyResults:"Ningún producto coincide con estos filtros.",resetFilters:"Borrar filtros",
       heroTitle:"Viste como en casa.", heroText:"Ropa africana, moda diaria, joyería hecha a mano y zapatillas. Paga con Mobile Money o tarjeta.",
       shopCollection:"Ver la colección", howDelivery:"Cómo funciona la entrega", newEdit:"Nueva edición Kente", newEditNote:"Diseños tejidos desde",
       paymentTrust:"Mobile Money y tarjetas", paymentTrustNote:"Pago seguro", accraTrust:"Entrega el mismo día en Accra", accraTrustNote:"Todo el país en 2 a 4 días",
@@ -137,6 +141,7 @@ window.I18N = (() => {
       dashboard:"Panel de tienda",signIn:"Iniciar sesión",signOut:"Cerrar sesión",language:"Idioma"
     },
     de: { name:"Deutsch", shop:"Shop", delivery:"Lieferung", cart:"Warenkorb", closeCart:"Warenkorb schließen",
+      openMenu:"Navigation öffnen",closeMenu:"Navigation schließen",searchProducts:"Produkte suchen",allShops:"Alle Shops",sortProducts:"Produkte sortieren",sortFeatured:"Empfohlen",sortPriceLow:"Preis: aufsteigend",sortPriceHigh:"Preis: absteigend",sortName:"Name: A bis Z",shopShelfIntro:"Entdecke Produkte von {shop}.",shopNotFound:"Shop nicht gefunden",shopNotFoundText:"Der Shop-Link ist möglicherweise falsch oder der Shop hat keine aktiven Angebote.",catalogCount:"{shown} von {total} Produkten",emptyResults:"Keine Produkte passen zu diesen Filtern.",resetFilters:"Filter zurücksetzen",
       heroTitle:"Zieh dich wie zu Hause an.", heroText:"Afrikanische Kleidung, Alltagsmode, handgefertigter Schmuck und Sneaker. Bezahle mit Mobile Money oder Karte.",
       shopCollection:"Kollektion ansehen", howDelivery:"So funktioniert die Lieferung", newEdit:"Neu: Kente-Kollektion", newEditNote:"Handgewebte Looks ab",
       paymentTrust:"Mobile Money und Karten", paymentTrustNote:"Sicherer Checkout", accraTrust:"Am selben Tag in Accra", accraTrustNote:"Landesweit in 2 bis 4 Tagen",
