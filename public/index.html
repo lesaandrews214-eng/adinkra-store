@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Adinkra &amp; Co. | African wear, fashion, jewelry and sneakers</title>
+<link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&family=Instrument+Sans:wght@400;500;600&display=swap">
 <style>
 :root{--bg:#f5f4ef;--surface:#fff;--ink:#16130f;--muted:#6b665d;--line:#e2dfd6;--green:#0e3b2e;--gold:#e2a52c;--red:#b3261e;--on-green:#fff;
@@ -115,6 +116,14 @@ input,select{width:100%;min-height:48px;padding:11px 12px;border-radius:9px;bord
 .opt{border:1.5px solid var(--line);border-radius:10px;min-height:44px;padding:10px;background:var(--surface);text-align:left;color:var(--ink)}
 .opt[aria-pressed=true]{border-color:var(--green);box-shadow:inset 0 0 0 1.5px var(--green)}
 .opt small{display:block;color:var(--muted)}
+.opt:disabled{opacity:.52;cursor:not-allowed}
+.map-search{display:grid;grid-template-columns:1fr auto;gap:8px;margin:8px 0}
+.map-search button{border:0;border-radius:9px;background:var(--green);color:#fff;padding:0 14px;font-weight:600}
+.map-frame{height:230px;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:10px 0}
+.map-note,.map-status{display:block;color:var(--muted);font-size:13px;margin:5px 0}
+.map-error{color:var(--red);font-size:14px;min-height:20px}
+.leaflet-container{font:14px "Instrument Sans",system-ui,sans-serif}
+.leaflet-control-attribution{font-size:10px}
 .err{color:var(--red);font-size:14px;min-height:20px;margin:8px 0 0}
 .done{text-align:center;padding:30px 0}
 .done .ok{width:72px;height:72px;border-radius:50%;background:var(--green);color:#fff;display:grid;place-items:center;font-size:36px;margin:0 auto 16px}
@@ -182,12 +191,14 @@ input,select{width:100%;min-height:48px;padding:11px 12px;border-radius:9px;bord
 
 <dialog id="product-dialog" aria-label="Product details"></dialog>
 
+<script src="/vendor/leaflet/leaflet.js"></script>
 <script src="/locales.js"></script>
 <script>
 const I=window.I18N,t=(key,vars)=>I.t(key,vars);
 let P=[],CFG={partners:[],delivery:{},freeOver:0,currency:""},detailId=null,detailQty=1,detailSize="",detailColor="";
 const $=s=>document.querySelector(s),fmt=n=>CFG.currency+" "+n.toLocaleString("en-GH");
-let cart={},cat="All",view="cart",method="momo",ship="accra";
+let cart={},cat="All",view="cart",method="momo",ship="accra",fulfillment="delivery";
+let checkoutValues={name:"",phone:"",address:""},deliveryPoint=null,checkoutMap=null,checkoutMarker=null;
 let drawerOpener=null;
 const localeName=p=>I.locales[I.locale()].products[p.id]||p.name;
 const localeCategory=c=>I.locales[I.locale()].categories[c]||c;
@@ -284,8 +295,39 @@ function openProduct(id){
 }
 const lines=()=>Object.entries(cart).map(([key,q])=>{const [id,size,color]=parseCartKey(key),p=P.find(x=>x.id===id),variant=p&&hasVariants(p)?variantFor(p,size,color):null;return {key,p,q,size,color,stock:variant?variant.stock:p?.stock}}).filter(l=>l.p&&l.q>0);
 const sub=()=>lines().reduce((s,l)=>s+l.p.price*l.q,0);
-const fee=()=>sub()>=CFG.freeOver?0:CFG.delivery[ship].fee;
+const pickupForCart=()=>{const L=lines(),shopId=L[0]?.p.shopId;if(!shopId||L.some(line=>line.p.shopId!==shopId))return null;const location=L[0].p.pickupLocation;return location&&Number.isFinite(Number(location.lat))&&Number.isFinite(Number(location.lon))?location:null};
+const fee=()=>fulfillment==="pickup"||sub()>=CFG.freeOver?0:(CFG.delivery[ship]?.fee||0);
 const total=()=>sub()+fee();
+function saveCheckoutValues(){checkoutValues={name:$("#n")?.value||"",phone:$("#ph")?.value||"",address:$("#ad")?.value||""}}
+function setMapPin(lat,lon){
+  deliveryPoint={lat:Number(lat),lon:Number(lon)};
+  if(checkoutMarker)checkoutMarker.setLatLng([deliveryPoint.lat,deliveryPoint.lon]);
+  else checkoutMarker=L.marker([deliveryPoint.lat,deliveryPoint.lon],{draggable:true}).addTo(checkoutMap).on("dragend",e=>setMapPin(e.target.getLatLng().lat,e.target.getLatLng().lng));
+  $("#pin-status").textContent=t("pinSelected");
+}
+function initCheckoutMap(location=null){
+  const element=$("#checkout-map");if(!element||!window.L)return;
+  const point=location?[Number(location.lat),Number(location.lon)]:deliveryPoint?[deliveryPoint.lat,deliveryPoint.lon]:[5.6037,-0.1870];
+  checkoutMap=L.map(element,{scrollWheelZoom:false}).setView(point,location?16:12);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(checkoutMap);
+  if(location)L.marker(point).addTo(checkoutMap);
+  else{
+    checkoutMap.on("click",e=>setMapPin(e.latlng.lat,e.latlng.lng));
+    if(deliveryPoint)setMapPin(deliveryPoint.lat,deliveryPoint.lon);
+  }
+  setTimeout(()=>checkoutMap?.invalidateSize(),0);
+}
+async function searchMapPlace(){
+  const query=$("#map-search-input").value.trim(),status=$("#map-error"),button=$("#map-search-button");
+  if(query.length<2){status.textContent=t("mapSearchNoPlace");return}
+  button.disabled=true;status.textContent="";
+  try{
+    const response=await fetch("/api/maps/search?q="+encodeURIComponent(query)),result=await response.json();
+    if(!response.ok)throw new Error(result.error||t("mapSearchUnavailable"));
+    checkoutMap.setView([result.lat,result.lon],16);setMapPin(result.lat,result.lon);
+  }catch(error){status.textContent=error.message||t("mapSearchUnavailable")}
+  finally{button.disabled=false}
+}
 function badge(){$("#count").textContent=Object.values(cart).reduce((a,b)=>a+b,0)}
 function open(v){view=v||view;drawerOpener=document.activeElement;drawer(true);render()}
 function drawer(on){
@@ -299,11 +341,12 @@ function drawer(on){
   else if(drawerOpener){drawerOpener.focus();drawerOpener=null}
 }
 function render(){
+  if(checkoutMap){checkoutMap.remove();checkoutMap=null;checkoutMarker=null}
   badge();save();const b=$("#body"),f=$("#foot"),L=lines();
   if(view=="cart"){
     $("#dt").textContent=t("yourCart");
     b.innerHTML=L.length?L.map(({p,q,key,size,color})=>`<div class="item"><div class="t" style="${tile(p.color)}">${esc(p.emoji)}</div><div><b>${esc(localeName(p))}</b>${size||color?`<small class="product-description">${[size&&`${t("size")}: ${esc(size)}`,color&&`${t("color")}: ${esc(color)}`].filter(Boolean).join(' · ')}</small>`:''}<div class="qty"><button data-m="${escAttr(key)}" aria-label="${t("removeOne")}">−</button>${q}<button data-p="${escAttr(key)}" aria-label="${t("addOne")}">+</button></div></div><b>${fmt(p.price*q)}</b></div>`).join(""):`<p style="color:var(--muted)">${t("emptyCart")}</p>`;
-    f.innerHTML=L.length?`<div class="sum"><span>${t("subtotal")}</span><span>${fmt(sub())}</span></div><div class="sum"><span>${t("deliveryFee")}</span><span>${sub()>=CFG.freeOver?t("free"):t("addedAtCheckout")}</span></div><button class="btn gold" style="width:100%;margin-top:10px" data-go="checkout">${t("checkout")}</button>`:`<button class="btn" style="width:100%" data-go="close">${t("continueShopping")}</button>`;
+    f.innerHTML=L.length?`<div class="sum"><span>${t("subtotal")}</span><span>${fmt(sub())}</span></div><div class="sum"><span>${t("deliveryFee")}</span><span>${fulfillment=="pickup"||sub()>=CFG.freeOver?t("free"):t("addedAtCheckout")}</span></div><button class="btn gold" style="width:100%;margin-top:10px" data-go="checkout">${t("checkout")}</button>`:`<button class="btn" style="width:100%" data-go="close">${t("continueShopping")}</button>`;
   }else if(view=="checkout"){
     $("#dt").textContent=t("checkout");
     if(CFG.paymentProviderAvailable===false||(!CFG.partners||!CFG.partners.length)){
@@ -313,11 +356,18 @@ function render(){
     const mo=CFG.partners.filter(p=>p.transType=="MOMO"),cd=CFG.partners.filter(p=>p.transType=="CARD");
     if(method=="momo"&&!mo.length)method="card";
     const l=method=="momo"?mo:cd,sel=l.length>1?`<label for="pp">${method=="momo"?t("network"):t("cardType")}</label><select id="pp">${l.map(p=>`<option value="${escAttr(p.paypartnerCode)}">${esc(p.paypartnerCode)}</option>`).join("")}</select>`:`<input type="hidden" id="pp" value="${l[0]?escAttr(l[0].paypartnerCode):""}">`;
-    b.innerHTML=`<label for="n">${t("fullName")}</label><input id="n" autocomplete="name"><label for="ph">${t("phone")}</label><input id="ph" type="tel" autocomplete="tel" placeholder="024 000 0000"><label for="ad">${t("address")}</label><input id="ad" autocomplete="street-address">
-    <label>${t("deliveryFee")}</label><div class="opts">${Object.entries(CFG.delivery).map(([k,d])=>`<button class="opt" data-s="${escAttr(k)}" aria-pressed="${ship==k}">${esc(localeDeliveryLabel(k))}<small>${sub()>=CFG.freeOver?t("free"):fmt(d.fee)}${d.note?", "+esc(d.note):""}</small></button>`).join("")}</div>
+    const pickup=pickupForCart(),pickupEnabled=Boolean(pickup);
+    if(fulfillment=="pickup"&&!pickupEnabled)fulfillment="delivery";
+    b.innerHTML=`<label>${t("fulfillment")}</label><div class="opts"><button class="opt" data-fulfillment="delivery" aria-pressed="${fulfillment=="delivery"}">${t("deliveryMode")}</button><button class="opt" data-fulfillment="pickup" aria-pressed="${fulfillment=="pickup"}" ${pickupEnabled?"":"disabled"}>${t("pickupMode")}</button></div>${!pickupEnabled?`<small class="map-note">${t("pickupUnavailable")}</small>`:""}
+    <label for="n">${t("fullName")}</label><input id="n" autocomplete="name" value="${escAttr(checkoutValues.name)}"><label for="ph">${t("phone")}</label><input id="ph" type="tel" autocomplete="tel" placeholder="024 000 0000" value="${escAttr(checkoutValues.phone)}">
+    ${fulfillment=="delivery"?`<label for="ad">${t("address")}</label><input id="ad" autocomplete="street-address" value="${escAttr(checkoutValues.address)}"><label for="map-search-input">${t("findPlace")}</label><div class="map-search"><input id="map-search-input" maxlength="100" placeholder="${t("mapSearchPlaceholder")}"><button id="map-search-button" type="button">${t("search")}</button></div><small class="map-note">${t("mapPrivacy")}</small><div class="map-frame" id="checkout-map" role="application" aria-label="${t("deliveryPinMap")}"></div><small id="pin-status" class="map-status">${deliveryPoint?t("pinSelected"):t("pinPrompt")}</small><p class="map-error" id="map-error" role="status" aria-live="polite"></p>`:`<p class="map-note">${t("pickupAt")} <b>${esc(pickup?.address||"")}</b></p><div class="map-frame" id="checkout-map" role="img" aria-label="${t("pickupLocationMap")}"></div>`}
+    ${fulfillment=="delivery"?`<label>${t("deliveryFee")}</label><div class="opts">${Object.entries(CFG.delivery).map(([k,d])=>`<button class="opt" data-s="${escAttr(k)}" aria-pressed="${ship==k}">${esc(localeDeliveryLabel(k))}<small>${sub()>=CFG.freeOver?t("free"):fmt(d.fee)}${d.note?", "+esc(d.note):""}</small></button>`).join("")}</div>`:""}
     <label>${t("paymentTrust")}</label><div class="opts">${mo.length?`<button class="opt" data-pm="momo" aria-pressed="${method=="momo"}">${t("mobileMoney")}</button>`:""}${cd.length?`<button class="opt" data-pm="card" aria-pressed="${method=="card"}">${t("card")}</button>`:""}</div>${sel}
     ${method=="momo"?`<label for="mm">${t("momoNumber")}</label><input id="mm" type="tel" placeholder="024 000 0000">`:`<label for="ch">${t("cardName")}</label><input id="ch" autocomplete="cc-name"><label for="cn">${t("cardNumber")}</label><input id="cn" inputmode="numeric" autocomplete="cc-number" maxlength="19"><div class="opts"><div><label for="ce">${t("expiry")}</label><input id="ce" placeholder="MM/YY" maxlength="5" autocomplete="cc-exp"></div><div><label for="cc">${t("cvc")}</label><input id="cc" inputmode="numeric" maxlength="4" autocomplete="cc-csc"></div></div>`}
     <p class="err" id="err" role="alert"></p>`;
+    ["#n","#ph","#ad"].forEach(selector=>$(selector)?.addEventListener("input",saveCheckoutValues));
+    initCheckoutMap(fulfillment=="pickup"?pickup:null);
+    $("#map-search-button")?.addEventListener("click",searchMapPlace);
     f.innerHTML=`<div class="sum"><span>${t("subtotal")}</span><span>${fmt(sub())}</span></div><div class="sum"><span>${t("deliveryFee")}</span><span>${fee()?fmt(fee()):t("free")}</span></div><div class="sum tot"><span>${t("total")}</span><span>${fmt(total())}</span></div><button class="btn gold" style="width:100%;margin-top:10px" data-go="pay">${t("pay")} ${fmt(total())}</button><button class="btn ghost" style="width:100%;margin:8px 0 0" data-go="cart">${t("backToCart")}</button>`;
     }
   }else if(view=="auth"){
@@ -328,19 +378,22 @@ function render(){
     $("#dt").textContent=t("processing");b.innerHTML=`<div class="done"><h2>${t("confirming")}</h2><p style="color:var(--muted)">${esc(window.cardIssue||(method=="momo"?t("approvePhone"):t("checkingBank")))}</p></div>`;f.innerHTML="";
   }else{
     $("#dt").textContent=t("orderPlaced");
-    b.innerHTML=`<div class="done"><div class="ok">✓</div><h2>${t("thankYou")} ${esc(window.who||"")}</h2><p>Order <b>${esc(window.oid||"")}</b> ${t("paidPacked")}</p><div class="track"><span class="a">${t("paid")}</span><span>${t("packed")}</span><span>${t("onWay")}</span><span>${t("delivered")}</span></div><p class="note">${t("riderCall")}</p></div>`;
+    b.innerHTML=`<div class="done"><div class="ok">✓</div><h2>${t("thankYou")} ${esc(window.who||"")}</h2><p>Order <b>${esc(window.oid||"")}</b> ${t("paidPacked")}</p><div class="track">${(fulfillment=="pickup"?[t("paid"),t("readyForPickup"),t("collected")]:[t("paid"),t("packed"),t("onWay"),t("delivered")]).map(stage=>`<span>${stage}</span>`).join("")}</div><p class="note">${fulfillment=="pickup"?t("pickupOrderNote"):t("riderCall")}</p></div>`;
     f.innerHTML=`<button class="btn" style="width:100%" data-go="close">${t("keepShopping")}</button>`;
   }
 }
 async function pay(){
   const v=id=>($(id)&&$(id).value||"").trim(),err=m=>{$("#err").textContent=m};
-  if(!v("#n")||!v("#ad")) return err(t("enterNameAddress"));
+  saveCheckoutValues();
+  if(!v("#n")||!v("#ph")||(fulfillment=="delivery"&&(!v("#ad")||!deliveryPoint))) return err(t("enterCheckoutDetails"));
   if(v("#ph").replace(/\D/g,"").length<10) return err(t("invalidPhone"));
   let p;
   if(method=="momo"){if(v("#mm").replace(/\D/g,"").length<10) return err(t("invalidMoMo"));p={type:"MOMO",paypartnerCode:v("#pp"),msisdn:v("#mm").replace(/\s/g,"")}}
   else{const c=v("#cn").replace(/\D/g,""),e=v("#ce");if(c.length<13||!/^\d\d\/\d\d$/.test(e)||v("#cc").length<3||!v("#ch")) return err(t("invalidCard"));p={type:"CARD",paypartnerCode:v("#pp"),cardNumber:c,cardName:v("#ch"),expMonth:e.slice(0,2),expYear:e.slice(3),cvv:v("#cc")}}
   window.who=v("#n").split(" ")[0];window.cardIssue="";
-  const body=JSON.stringify({items:lines().map(l=>({id:l.p.id,size:l.size,color:l.color,qty:l.q})),ship,customer:{name:v("#n"),phone:v("#ph"),address:v("#ad")},pay:p});
+  const customer={name:v("#n"),phone:v("#ph"),address:fulfillment=="delivery"?v("#ad"):""};
+  if(fulfillment=="delivery")customer.location=deliveryPoint;
+  const body=JSON.stringify({items:lines().map(l=>({id:l.p.id,size:l.size,color:l.color,qty:l.q})),ship,fulfillment,customer,pay:p});
   view="processing";render();
   try{
     const r=await fetch("/api/checkout",{method:"POST",headers:{"Content-Type":"application/json"},body}),j=await r.json();
@@ -390,6 +443,7 @@ document.addEventListener("click",e=>{
   else if(d.a!==undefined){const p=P.find(x=>x.id===d.a),key=cartItemKey(d.a);if(p&&(cart[key]||0)<p.stock)cart[key]=(cart[key]||0)+1;badge();save();const original=button.textContent;button.textContent="Added ✓";setTimeout(()=>button.textContent=original,900)}
   else if(d.p!==undefined){const line=lines().find(item=>item.key===d.p);if(line&&cart[line.key]<line.stock)cart[line.key]++;render()}
   else if(d.m!==undefined){if(--cart[d.m]<=0)delete cart[d.m];render()}
+  else if(d.fulfillment){saveCheckoutValues();fulfillment=d.fulfillment;render()}
   else if(d.s){ship=d.s;const s={n:$("#n")&&$("#n").value,p:$("#ph")&&$("#ph").value,a:$("#ad")&&$("#ad").value};render();$("#n").value=s.n;$("#ph").value=s.p;$("#ad").value=s.a}
   else if(d.pm){method=d.pm;const s={n:$("#n").value,p:$("#ph").value,a:$("#ad").value};render();$("#n").value=s.n;$("#ph").value=s.p;$("#ad").value=s.a}
   else if(d.go=="checkout"){view="checkout";render()}

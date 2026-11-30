@@ -27,8 +27,11 @@ let db = { records: {}, accounts: {} };
 try { db = JSON.parse(fs.readFileSync(DB, 'utf8')); } catch {}
 const save = () => { fs.mkdirSync(path.dirname(DB), { recursive: true }); fs.writeFileSync(DB, JSON.stringify(db)); };
 const money = n => Math.round(n * 100) / 100;
+const validCoordinates = (lat, lon) => lat !== null && lat !== undefined && String(lat).trim() !== '' && lon !== null && lon !== undefined && String(lon).trim() !== '' && Number.isFinite(Number(lat)) && Number(lat) >= -90 && Number(lat) <= 90 && Number.isFinite(Number(lon)) && Number(lon) >= -180 && Number(lon) <= 180;
 const UP = path.join(path.dirname(DB), 'uploads');
 db.records ||= {}; db.accounts ||= {}; db.tenants ||= {}; db.products ||= {}; db.settings ||= { freeOver: cat.freeOver, delivery: cat.delivery };
+const geocodeCache = new Map(), geocodeRequests = new Map();
+let geocodeQueue = Promise.resolve(), nextGeocodeAt = 0;
 const variantKey = (size = '', color = '') => JSON.stringify([String(size || ''), String(color || '')]);
 function adjustStock(product, line, amount) {
   if (line.size || line.color) {
@@ -135,8 +138,9 @@ async function partners() {
 }
 
 // ---- Pricing is always computed on the server from catalog.json
-function price(items, ship) {
+function price(items, ship, fulfillment = 'delivery') {
   if (!Array.isArray(items) || !items.length) throw new Error('Cart is empty');
+  if (!['delivery', 'pickup'].includes(fulfillment)) throw new Error('Choose delivery or pickup.');
   const want = new Map();
   for (const item of items) {
     const id = String(item?.id || ''), size = String(item?.size || ''), color = String(item?.color || '');
@@ -164,8 +168,9 @@ function price(items, ship) {
     sub += p.price * q; byTenant[p.tenantId] = (byTenant[p.tenantId] || 0) + p.price * q;
     lines.push({ id, name: p.name, size, color, qty: q, price: p.price, tenantId: p.tenantId });
   }
-  const d = db.settings.delivery[ship]; if (!d) throw new Error('Invalid delivery option');
-  const delivery = sub >= db.settings.freeOver ? 0 : d.fee;
+  const d = fulfillment === 'delivery' ? db.settings.delivery[ship] : null;
+  if (fulfillment === 'delivery' && !d) throw new Error('Invalid delivery option');
+  const delivery = fulfillment === 'pickup' || sub >= db.settings.freeOver ? 0 : d.fee;
   return { sub, delivery, total: money(sub + delivery), byTenant, lines };
 }
 
@@ -270,7 +275,57 @@ async function settle(rec) {
 // ---- Routes
 const app = express(); app.set('trust proxy', 1); app.use((req, res, next) => req.path.endsWith('/image') ? next() : express.json({ limit: '20kb' })(req, res, next));
 app.use('/uploads', express.static(UP));
+app.use('/vendor/leaflet', express.static(path.join(dir, 'node_modules/leaflet/dist')));
 app.use(express.static(path.join(dir, 'public')));
+
+app.get('/api/maps/search', async (req, res) => {
+  const query = String(req.query.q || '').trim().replace(/\s+/g, ' ');
+  if (query.length < 2 || query.length > 100) return res.status(400).json({ error: 'Search for a community or landmark using 2 to 100 characters.' });
+  const key = query.toLocaleLowerCase('en');
+  if (geocodeCache.has(key)) return res.json(geocodeCache.get(key));
+  const now = Date.now();
+  if (geocodeRequests.size >= 5000) {
+    let remove = 1000;
+    for (const ip of geocodeRequests.keys()) {
+      geocodeRequests.delete(ip);
+      if (--remove === 0) break;
+    }
+  }
+  const recent = (geocodeRequests.get(req.ip) || []).filter(time => time > now - 60000);
+  if (recent.length >= 10) return res.status(429).json({ error: 'Map search limit reached. Wait a minute before searching again.' });
+  recent.push(Date.now()); geocodeRequests.set(req.ip, recent);
+
+  const lookup = geocodeQueue.then(async () => {
+    const delay = Math.max(0, nextGeocodeAt - Date.now());
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+    nextGeocodeAt = Date.now() + 1100;
+    const url = new URL('https://nominatim.openstreetmap.org/search');
+    url.search = new URLSearchParams({ format: 'jsonv2', limit: '1', countrycodes: 'gh', q: query }).toString();
+    const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), requestTimeout);
+    try {
+      const response = await fetch(url, {
+        headers: { Accept: 'application/json', 'User-Agent': `AdinkraCoStore/1.0 (+${pub})` },
+        signal: controller.signal
+      });
+      if (!response.ok) throw new Error(`OpenStreetMap search failed (HTTP ${response.status}).`);
+      const result = await response.json();
+      const match = Array.isArray(result) ? result[0] : null;
+      if (!match || !validCoordinates(match.lat, match.lon)) return null;
+      return { lat: Number(match.lat), lon: Number(match.lon), label: String(match.display_name || query).slice(0, 240) };
+    } finally { clearTimeout(timeout); }
+  });
+  geocodeQueue = lookup.catch(() => {});
+  try {
+    const result = await lookup;
+    if (!result) return res.status(404).json({ error: 'No matching place found. Search for a nearby community or landmark, or place the pin on the map.' });
+    geocodeCache.set(key, result);
+    if (geocodeCache.size > 500) geocodeCache.delete(geocodeCache.keys().next().value);
+    res.json(result);
+  } catch (e) {
+    console.error('OpenStreetMap place search failed:', e.message);
+    res.status(502).json({ error: 'Map search is temporarily unavailable. Place the pin on the map or try again later.' });
+  }
+});
 
 app.get('/api/catalog', async (_q, res) => {
   res.set('Cache-Control', 'no-store');
@@ -280,6 +335,8 @@ app.get('/api/catalog', async (_q, res) => {
   }).map(({ id, name, cat, price, stock, emoji, color, tag, image, images, description, sizes, colors, variants, tenantId }) => ({
     id, name, cat, price, stock, emoji, color, tag, image, description: description || '',
     shopName: db.tenants[tenantId]?.name || (tenantId === '*seed*' ? 'Adinkra & Co.' : ''),
+    shopId: tenantId,
+    pickupLocation: db.tenants[tenantId]?.pickupLocation || null,
     sizes: Array.isArray(sizes) ? sizes : [], colors: Array.isArray(colors) ? colors : [],
     variants: Array.isArray(variants) ? variants.map(({ size, color, stock }) => ({ size, color, stock })) : [],
     images: Array.isArray(images) && images.length ? images : image ? [image] : []
@@ -298,11 +355,33 @@ app.post('/api/checkout', async (req, res) => {
   let rec;
   try {
     const { items, ship, customer = {}, pay = {} } = req.body, isCard = pay.type === 'CARD';
-    if (!customer.name || !customer.phone || !customer.address) return res.status(400).json({ error: 'Enter your name, phone and delivery address.' });
+    const fulfillment = req.body.fulfillment || 'delivery';
+    const name = String(customer.name || '').trim(), phone = String(customer.phone || '').trim();
+    const address = String(customer.address || '').trim();
+    if (!name || !phone || (fulfillment === 'delivery' && !address)) return res.status(400).json({ error: 'Enter your name and phone, plus a delivery address when using delivery.' });
+    if (fulfillment === 'delivery' && req.body.fulfillment && !validCoordinates(customer.location?.lat, customer.location?.lon)) {
+      return res.status(400).json({ error: 'Choose the delivery location on the map before paying.' });
+    }
     if (!(await partners()).some(p => p.paypartnerCode === pay.paypartnerCode && p.transType === (isCard ? 'CARD' : 'MOMO'))) return res.status(400).json({ error: 'Unsupported payment method.' });
-    const pr = price(items, ship), id = crypto.randomUUID();
+    const pr = price(items, ship, fulfillment), id = crypto.randomUUID();
+    let pickupLocation = null;
+    if (fulfillment === 'pickup') {
+      const tenantIds = new Set(pr.lines.map(line => line.tenantId));
+      if (tenantIds.size !== 1) throw new Error('Pickup is available only when every item comes from the same shop.');
+      pickupLocation = db.tenants[[...tenantIds][0]]?.pickupLocation;
+      if (!pickupLocation || !validCoordinates(pickupLocation.lat, pickupLocation.lon)) throw new Error('This shop has not set a pickup location. Choose delivery instead.');
+    }
+    const orderCustomer = { name, phone, address: fulfillment === 'delivery' ? address : '' };
+    if (fulfillment === 'delivery' && validCoordinates(customer.location?.lat, customer.location?.lon)) {
+      orderCustomer.location = { lat: Number(customer.location.lat), lon: Number(customer.location.lon) };
+    }
     for (const l of pr.lines) adjustStock(db.products[l.id], l, -l.qty); // reserve stock
-    rec = db.records[id] = { type: 'order', id, status: 'PENDING', ...pr, ship, customer, createdAt: Date.now() }; save();
+    rec = db.records[id] = {
+      type: 'order', id, status: 'PENDING', ...pr, fulfillment,
+      ship: fulfillment === 'delivery' ? ship : null, customer: orderCustomer,
+      pickupLocation: fulfillment === 'pickup' ? { ...pickupLocation } : null,
+      createdAt: Date.now()
+    }; save();
     const r = await eg(isCard ? '/api/transactions/card/collect' : '/api/transactions/collection', {
       paypartnerCode: pay.paypartnerCode, amount: pr.total, accountNoOrCardNoOrMSISDN: isCard ? pay.cardNumber : pay.msisdn,
       accountName: isCard ? pay.cardName : customer.name, transactionId: id, narration: 'Order ' + id.slice(0, 8), transCurrencyIso: E.CURRENCY,
@@ -406,6 +485,23 @@ app.post('/api/owner/login', (req, res) => {
   res.json({ token: sign({ t, e: Date.now() + 8 * 36e5 }) });
 });
 app.get('/api/owner/me', auth, (req, res) => res.json({ admin: req.who.t === '*', shop: req.who.t === '*' ? 'Platform admin' : db.tenants[req.who.t]?.name, currency: E.CURRENCY, account: mask(ownerKey(req)) }));
+
+app.get('/api/owner/pickup-location', auth, own, (req, res) => res.json(db.tenants[req.who.t]?.pickupLocation || null));
+app.put('/api/owner/pickup-location', auth, own, (req, res) => {
+  const tenant = db.tenants[req.who.t];
+  if (!tenant) return res.sendStatus(404);
+  const address = String(req.body.address || '').trim().slice(0, 200);
+  const lat = Number(req.body.lat), lon = Number(req.body.lon);
+  if (!address || !validCoordinates(lat, lon)) return bad(res, new Error('Enter the public pickup address and choose its exact position on the map.'));
+  tenant.pickupLocation = { address, lat, lon };
+  save(); res.json(tenant.pickupLocation);
+});
+app.delete('/api/owner/pickup-location', auth, own, (req, res) => {
+  const tenant = db.tenants[req.who.t];
+  if (!tenant) return res.sendStatus(404);
+  delete tenant.pickupLocation;
+  save(); res.json({ ok: true });
+});
 
 // payout account (name enquiry for mobile money, exact name for banks)
 app.get('/api/owner/partners', auth, async (_q, res) => {
@@ -663,11 +759,19 @@ app.post('/api/owner/products/:id/image', auth, own, express.json({ limit: '24mb
 
 // paid orders and delivery progress
 const STAGES = ['Paid', 'Packed', 'Dispatched', 'Delivered'];
+const PICKUP_STAGES = ['Paid', 'Ready for pickup', 'Collected'];
 const stake = (req, r) => req.who.t === '*' || r.byTenant[req.who.t] !== undefined;
 app.get('/api/owner/orders', auth, (req, res) => res.json(Object.values(db.records).filter(r => r.type === 'order' && r.status === 'SUCCESSFUL' && stake(req, r)).sort((a, b) => b.createdAt - a.createdAt).slice(0, 200)
-  .map(r => ({ id: r.id, short: r.id.slice(0, 8).toUpperCase(), at: r.createdAt, customer: r.customer, total: r.total, fulfil: r.fulfil || 'Paid', stages: STAGES, lines: r.lines.filter(l => req.who.t === '*' || l.tenantId === req.who.t) }))));
+  .map(r => ({
+    id: r.id, short: r.id.slice(0, 8).toUpperCase(), at: r.createdAt,
+    customer: r.customer, total: r.total, fulfillment: r.fulfillment || 'delivery',
+    pickupLocation: r.pickupLocation || null, fulfil: r.fulfil || 'Paid',
+    stages: r.fulfillment === 'pickup' ? PICKUP_STAGES : STAGES,
+    lines: r.lines.filter(l => req.who.t === '*' || l.tenantId === req.who.t)
+  }))));
 app.put('/api/owner/orders/:id', auth, (req, res) => {
-  const r = db.records[req.params.id]; if (!r || r.type !== 'order' || !stake(req, r) || !STAGES.includes(req.body.fulfil)) return res.sendStatus(400);
+  const r = db.records[req.params.id], stages = r?.fulfillment === 'pickup' ? PICKUP_STAGES : STAGES;
+  if (!r || r.type !== 'order' || !stake(req, r) || !stages.includes(req.body.fulfil)) return res.sendStatus(400);
   r.fulfil = req.body.fulfil; save(); res.json({ ok: true });
 });
 

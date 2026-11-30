@@ -10,7 +10,7 @@ import test from 'node:test';
 const root = path.resolve(new URL('..', import.meta.url).pathname);
 
 test('shop payout registration and payment integration avoid duplicate transfer calls', async () => {
-  let partnerSearch, collectionAttempts = 0, transferAttempts = 0;
+  let partnerSearch, collectionAttempts = 0, transferAttempts = 0, pickupAmount;
   const provider = createServer(async (req, res) => {
     let text = '';
     for await (const chunk of req) text += chunk;
@@ -28,10 +28,13 @@ test('shop payout registration and payment integration avoid duplicate transfer 
       res.end(JSON.stringify({ isSuccess: true, accountName: 'Local Test Wallet' }));
     } else if (req.url === '/api/transactions/collection') {
       collectionAttempts++;
-      res.statusCode = collectionAttempts === 1 ? 503 : 400;
+      res.statusCode = collectionAttempts === 1 ? 503 : [3, 4].includes(collectionAttempts) ? 200 : 400;
+      if (collectionAttempts === 3) pickupAmount = body.amount;
       res.end(JSON.stringify(collectionAttempts === 1
         ? { message: 'Temporary provider error' }
-        : { isSuccess: false, message: 'Payment rejected' }));
+        : [3, 4].includes(collectionAttempts)
+          ? { isSuccess: true, transactionStatus: 'SUCCESSFUL' }
+          : { isSuccess: false, message: 'Payment rejected' }));
     } else if (req.url === '/api/transactions/collection-to-payout') {
       transferAttempts++;
       res.statusCode = 503;
@@ -96,6 +99,23 @@ test('shop payout registration and payment integration avoid duplicate transfer 
     assert.deepEqual(partnerSearch, { countryCode: 'LOCAL_COUNTRY', languageId: 'en' });
     const product = catalog.products.find(item => item.stock > 0);
     assert.ok(product, 'expected a seeded product with available stock');
+    assert.equal((await fetch(`${base}/vendor/leaflet/leaflet.js`)).status, 200);
+    const invalidMapSearch = await fetch(`${base}/api/maps/search?q=x`);
+    assert.equal(invalidMapSearch.status, 400);
+
+    const missingDeliveryPin = await fetch(`${base}/api/checkout`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        items: [{ id: product.id, qty: 1 }],
+        ship: Object.keys(catalog.delivery)[0],
+        fulfillment: 'delivery',
+        customer: { name: 'Test Buyer', phone: '0000000000', address: 'Local test address' },
+        pay: { type: 'MOMO', paypartnerCode: 'LOCAL_MOMO', msisdn: '0000000000' }
+      })
+    });
+    assert.equal(missingDeliveryPin.status, 400);
+    assert.match((await missingDeliveryPin.json()).error, /map/i);
 
     const checkout = await fetch(`${base}/api/checkout`, {
       method: 'POST',
@@ -143,6 +163,7 @@ test('shop payout registration and payment integration avoid duplicate transfer 
         name: 'Local Test Shop',
         email: 'owner@example.invalid',
         password: 'local-owner-password',
+        demo: true,
         account: { paypartnerCode: 'LOCAL_MOMO', accountNo: '0000000000' }
       })
     });
@@ -176,6 +197,107 @@ test('shop payout registration and payment integration avoid duplicate transfer 
     });
     assert.equal(ownerLogin.status, 200);
     const { token: ownerToken } = await ownerLogin.json();
+    const pickupHeaders = { authorization: `Bearer ${ownerToken}`, 'content-type': 'application/json' };
+    const emptyPickup = await fetch(`${base}/api/owner/pickup-location`, { headers: pickupHeaders });
+    assert.equal(await emptyPickup.json(), null);
+    const adminPickupUpdate = await fetch(`${base}/api/owner/pickup-location`, {
+      method: 'PUT',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ address: 'Local pickup point', lat: 5.6037, lon: -0.187 })
+    });
+    assert.equal(adminPickupUpdate.status, 403);
+    const invalidPickupSave = await fetch(`${base}/api/owner/pickup-location`, {
+      method: 'PUT', headers: pickupHeaders,
+      body: JSON.stringify({ address: 'Bad pin', lat: 100, lon: -0.187 })
+    });
+    assert.equal(invalidPickupSave.status, 400);
+    const pickupSave = await fetch(`${base}/api/owner/pickup-location`, {
+      method: 'PUT', headers: pickupHeaders,
+      body: JSON.stringify({ address: 'Local pickup point, Accra', lat: 5.6037, lon: -0.187 })
+    });
+    assert.equal(pickupSave.status, 200);
+    assert.deepEqual(await pickupSave.json(), { address: 'Local pickup point, Accra', lat: 5.6037, lon: -0.187 });
+
+    const shopCatalog = await (await fetch(`${base}/api/catalog`)).json();
+    const shopProduct = shopCatalog.products.find(item => item.id === product.id);
+    assert.equal(shopProduct.shopId, shop.id);
+    assert.deepEqual(shopProduct.pickupLocation, { address: 'Local pickup point, Accra', lat: 5.6037, lon: -0.187 });
+    const pickupCheckout = await fetch(`${base}/api/checkout`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        items: [{ id: shopProduct.id, qty: 1 }],
+        fulfillment: 'pickup',
+        customer: { name: 'Pickup Buyer', phone: '0000000000' },
+        pay: { type: 'MOMO', paypartnerCode: 'LOCAL_MOMO', msisdn: '0000000000' }
+      })
+    });
+    const pickupOrder = await pickupCheckout.json();
+    assert.equal(pickupCheckout.status, 200);
+    assert.equal(pickupOrder.status, 'SUCCESSFUL');
+    assert.equal(pickupAmount, shopProduct.price);
+    const ownerOrders = await (await fetch(`${base}/api/owner/orders`, { headers: { authorization: `Bearer ${ownerToken}` } })).json();
+    const savedPickupOrder = ownerOrders.find(order => order.id === pickupOrder.orderId);
+    assert.ok(savedPickupOrder);
+    assert.equal(savedPickupOrder.fulfillment, 'pickup');
+    assert.deepEqual(savedPickupOrder.pickupLocation, shopProduct.pickupLocation);
+    assert.deepEqual(savedPickupOrder.stages, ['Paid', 'Ready for pickup', 'Collected']);
+    const collected = await fetch(`${base}/api/owner/orders/${pickupOrder.orderId}`, {
+      method: 'PUT', headers: pickupHeaders, body: JSON.stringify({ fulfil: 'Collected' })
+    });
+    assert.equal(collected.status, 200);
+
+    const deliveryCheckout = await fetch(`${base}/api/checkout`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        items: [{ id: shopProduct.id, qty: 1 }],
+        ship: Object.keys(shopCatalog.delivery)[0],
+        fulfillment: 'delivery',
+        customer: { name: 'Delivery Buyer', phone: '0000000000', address: 'Local delivery address', location: { lat: 5.61, lon: -0.19 } },
+        pay: { type: 'MOMO', paypartnerCode: 'LOCAL_MOMO', msisdn: '0000000000' }
+      })
+    });
+    const deliveryOrder = await deliveryCheckout.json();
+    assert.equal(deliveryCheckout.status, 200);
+    assert.equal(deliveryOrder.status, 'SUCCESSFUL');
+    const ordersAfterDelivery = await (await fetch(`${base}/api/owner/orders`, { headers: { authorization: `Bearer ${ownerToken}` } })).json();
+    const savedDeliveryOrder = ordersAfterDelivery.find(order => order.id === deliveryOrder.orderId);
+    assert.deepEqual(savedDeliveryOrder.customer.location, { lat: 5.61, lon: -0.19 });
+
+    const secondShopResponse = await fetch(`${base}/api/owner/shops`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Second Test Shop', email: 'second-owner@example.invalid', password: 'local-owner-password' })
+    });
+    assert.equal(secondShopResponse.status, 200);
+    const secondShop = await secondShopResponse.json();
+    const secondOwnerLogin = await fetch(`${base}/api/owner/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'second-owner@example.invalid', password: 'local-owner-password' })
+    });
+    const { token: secondOwnerToken } = await secondOwnerLogin.json();
+    const secondProductResponse = await fetch(`${base}/api/owner/products`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${secondOwnerToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Second Shop Item', price: 1, stock: 2 })
+    });
+    assert.equal(secondProductResponse.status, 200);
+    const secondProduct = await secondProductResponse.json();
+    assert.equal(secondProduct.tenantId, secondShop.id);
+    const mixedShopPickup = await fetch(`${base}/api/checkout`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        items: [{ id: shopProduct.id, qty: 1 }, { id: secondProduct.id, qty: 1 }],
+        fulfillment: 'pickup',
+        customer: { name: 'Pickup Buyer', phone: '0000000000' },
+        pay: { type: 'MOMO', paypartnerCode: 'LOCAL_MOMO', msisdn: '0000000000' }
+      })
+    });
+    assert.equal(mixedShopPickup.status, 400);
+    assert.match((await mixedShopPickup.json()).error, /same shop/i);
     const ownerMe = await fetch(`${base}/api/owner/me`, { headers: { authorization: `Bearer ${ownerToken}` } });
     assert.equal((await ownerMe.json()).account.accountName, 'Local Test Wallet');
 

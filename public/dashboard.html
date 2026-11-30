@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shop dashboard</title>
+<link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
 <style>
 :root{--bg:#f5f4ef;--s:#fff;--ink:#16130f;--mut:#6b665d;--line:#e2dfd6;--g:#0e3b2e;--gold:#e2a52c;--red:#b3261e}
 @media(prefers-color-scheme:dark){:root{--bg:#0f0e0c;--s:#1a1815;--ink:#f3f0e8;--mut:#a39d90;--line:#322f29;--g:#1c6a52}}
@@ -24,12 +25,19 @@ label{display:block;font-size:14px;font-weight:600;margin:10px 0 4px}label input
 .th{width:56px;height:56px;border-radius:9px;background:var(--line);display:grid;place-items:center;font-size:28px;overflow:hidden}.th img{width:100%;height:100%;object-fit:cover}
 .nm small{display:block;color:var(--mut)}.st{margin:0;font-size:12px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}small.m{color:var(--mut)}
+.map-search{display:grid;grid-template-columns:1fr auto;gap:8px;margin:8px 0}
+.map-search button{border:0;border-radius:9px;background:var(--g);color:#fff;padding:0 14px;font-weight:600;min-height:44px}
+.map-frame{height:320px;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:12px 0}
+.map-note,.map-status{display:block;color:var(--mut);font-size:13px;margin:6px 0}
+.map-error{color:var(--red);font-size:14px;min-height:22px}
+.leaflet-container{font:14px system-ui,sans-serif}
 @media(max-width:700px){.row{grid-template-columns:56px 1fr 80px}.row .g{grid-column:span 1}.two{grid-template-columns:1fr}}
 </style></head><body><div id="app"></div>
+<script src="/vendor/leaflet/leaflet.js"></script>
 <script src="/locales.js"></script>
 <script>
 const $=s=>document.querySelector(s),h=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let T=sessionStorage.getItem('t')||'',ME,tab,msg='',previewId='';
+let T=sessionStorage.getItem('t')||'',ME,tab,msg='',previewId='',pickupMap=null,pickupMarker=null,pickupPoint=null;
 const I=window.I18N,t=(key,vars)=>I.t(key,vars);
 function localeControl(){return `<select id="locale-select" aria-label="${t('language')}">${Object.entries(I.locales).map(([code,d])=>`<option value="${code}" ${code===I.locale()?'selected':''}>${d.name}</option>`).join('')}</select>`}
 function bindLocale(){const select=$('#locale-select');if(select)select.onchange=e=>I.setLocale(e.target.value)}
@@ -48,7 +56,7 @@ function login(adm){
   $('#sw').onclick=e=>{e.preventDefault();login(!adm)};
   $('#f').onsubmit=async e=>{e.preventDefault();try{const j=await api('/login',{method:'POST',body:adm?{adminKey:$('#k').value}:{email:$('#e').value,password:$('#p').value}});T=j.token;tab='';sessionStorage.setItem('t',T);boot()}catch(x){$('#m').textContent=x.message}}}
 function shell(){
-  const tabs=ME.admin?[['shops','Shops'],['settings','Delivery & Eganow'],['account','Platform Eganow wallet']]:[['products','Products'],['orders','Orders'],['account','Eganow wallet']];
+  const tabs=ME.admin?[['shops','Shops'],['settings','Delivery & Eganow'],['account','Platform Eganow wallet']]:[['products','Products'],['orders','Orders'],['pickup','Pickup location'],['account','Eganow wallet']];
   $('#app').innerHTML=`<header><b>${h(ME.shop)}</b><nav>${tabs.map(([k,l])=>`<button class="t" aria-pressed="${k==tab}" data-t="${k}">${l}</button>`).join('')}</nav>${localeControl()}<button class="g" id="lo">${t('signOut')}</button></header><div id="v"></div>`;
   bindLocale();
   $('#lo').onclick=out;document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tab=b.dataset.t;msg='';previewId='';shell()});
@@ -98,8 +106,24 @@ async products(){
   document.querySelectorAll('[data-d]').forEach(b=>b.onclick=async()=>{if(confirm('Delete this product? This cannot be undone.')){try{await api('/products/'+b.dataset.d,{method:'DELETE'});msg='Product deleted.'}catch(x){msg=x.message}V.products()}})},
 async orders(){
   const o=await api('/orders');
-  $('#v').innerHTML=`<h2>Paid orders</h2><p class="ok">${h(msg)}</p>`+(o.map(r=>`<div class="card"><div class="bar"><b>Order ${h(r.short)}</b><select data-o="${r.id}" style="width:auto">${r.stages.map(s=>`<option ${s==r.fulfil?'selected':''}>${s}</option>`).join('')}</select></div><small class="m">${new Date(r.at).toLocaleString()}</small><p><b>${h(r.customer.name)}</b>, ${h(r.customer.phone)}<br>${h(r.customer.address)}</p><ul>${r.lines.map(l=>`<li>${l.qty} x ${h(l.name)}${l.size||l.color?` — ${[l.size&&`Size: ${h(l.size)}`,l.color&&`Color: ${h(l.color)}`].filter(Boolean).join(' · ')}`:''}</li>`).join('')}</ul><b>Total paid: ${h(ME.currency)} ${r.total}</b></div>`).join('')||'<p>No paid orders yet.</p>');
+  $('#v').innerHTML=`<h2>Paid orders</h2><p class="ok">${h(msg)}</p>`+(o.map(r=>{const loc=r.fulfillment==='pickup'?r.pickupLocation:r.customer.location;const address=r.fulfillment==='pickup'?r.pickupLocation?.address:r.customer.address;const map=loc?` · <a href="https://www.openstreetmap.org/?mlat=${encodeURIComponent(loc.lat)}&mlon=${encodeURIComponent(loc.lon)}#map=16/${encodeURIComponent(loc.lat)}/${encodeURIComponent(loc.lon)}" target="_blank" rel="noopener">View map</a>`:'';return `<div class="card"><div class="bar"><b>Order ${h(r.short)}</b><select data-o="${r.id}" style="width:auto">${r.stages.map(s=>`<option ${s==r.fulfil?'selected':''}>${h(s)}</option>`).join('')}</select></div><small class="m">${new Date(r.at).toLocaleString()}</small><p><b>${h(r.customer.name)}</b>, ${h(r.customer.phone)}<br>${r.fulfillment==='pickup'?'Pickup at: ':''}${h(address||'')}${map}</p><ul>${r.lines.map(l=>`<li>${l.qty} x ${h(l.name)}${l.size||l.color?` — ${[l.size&&`Size: ${h(l.size)}`,l.color&&`Color: ${h(l.color)}`].filter(Boolean).join(' · ')}`:''}</li>`).join('')}</ul><b>Total paid: ${h(ME.currency)} ${r.total}</b></div>`}).join('')||'<p>No paid orders yet.</p>');
   document.querySelectorAll('[data-o]').forEach(s=>s.onchange=async()=>{await api('/orders/'+s.dataset.o,{method:'PUT',body:{fulfil:s.value}});msg='Order updated.';V.orders()})},
+async pickup(){
+  if(pickupMap){pickupMap.remove();pickupMap=null;pickupMarker=null}
+  const saved=await api('/pickup-location');
+  pickupPoint=saved?{lat:Number(saved.lat),lon:Number(saved.lon)}:null;
+  $('#v').innerHTML=`<h2>Public pickup location</h2><p>This address and map pin are shown to customers when they choose pickup. Enter the location shoppers should visit, then click the map to set or fine-tune its pin.</p><p class="ok">${h(msg)}</p><form class="card" id="pickup-form"><label for="pickup-address">Public pickup address</label><input id="pickup-address" maxlength="200" required value="${h(saved?.address||'')}" placeholder="Shop name, street, community"><label for="pickup-search-input">Find the area on the map</label><div class="map-search"><input id="pickup-search-input" maxlength="100" placeholder="Search a community or landmark"><button id="pickup-search-button" type="button">Search</button></div><small class="map-note">The visible map area loads from OpenStreetMap. Search only for a community or landmark; your query is sent there. Do not enter a house number, name, or phone. Add the exact public address above.</small><div class="map-frame" id="pickup-map" role="application" aria-label="Pickup location map"></div><small class="map-status" id="pickup-pin-status">${pickupPoint?'Pickup pin selected.':'Click the map to set the pickup pin.'}</small><p class="map-error" id="pickup-error" role="alert"></p><button class="b">Save public pickup location</button> ${saved?'<button class="g" id="remove-pickup" type="button">Remove pickup location</button>':''}</form>`;
+  const center=pickupPoint?[pickupPoint.lat,pickupPoint.lon]:[5.6037,-0.1870];
+  pickupMap=L.map($('#pickup-map'),{scrollWheelZoom:false}).setView(center,pickupPoint?16:12);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(pickupMap);
+  const setPin=(lat,lon)=>{pickupPoint={lat:Number(lat),lon:Number(lon)};if(pickupMarker)pickupMarker.setLatLng([lat,lon]);else pickupMarker=L.marker([lat,lon],{draggable:true}).addTo(pickupMap).on('dragend',e=>setPin(e.target.getLatLng().lat,e.target.getLatLng().lng));$('#pickup-pin-status').textContent='Pickup pin selected.'};
+  if(pickupPoint)pickupMarker=L.marker(center,{draggable:true}).addTo(pickupMap).on('dragend',e=>setPin(e.target.getLatLng().lat,e.target.getLatLng().lng));
+  pickupMap.on('click',e=>setPin(e.latlng.lat,e.latlng.lng));
+  setTimeout(()=>pickupMap?.invalidateSize(),0);
+  $('#pickup-search-button').onclick=async()=>{const query=$('#pickup-search-input').value.trim(),error=$('#pickup-error'),button=$('#pickup-search-button');if(query.length<2){error.textContent='Search for a community or landmark.';return}button.disabled=true;error.textContent='';try{const r=await fetch('/api/maps/search?q='+encodeURIComponent(query)),j=await r.json();if(!r.ok)throw new Error(j.error||'Map search is temporarily unavailable.');pickupMap.setView([j.lat,j.lon],16);setPin(j.lat,j.lon)}catch(e){error.textContent=e.message}finally{button.disabled=false}};
+  $('#pickup-form').onsubmit=async e=>{e.preventDefault();if(!pickupPoint){$('#pickup-error').textContent='Choose the pickup position on the map.';return}try{await api('/pickup-location',{method:'PUT',body:{address:$('#pickup-address').value,lat:pickupPoint.lat,lon:pickupPoint.lon}});msg='Pickup location saved and visible in the shop.';V.pickup()}catch(x){$('#pickup-error').textContent=x.message}};
+  $('#remove-pickup')?.addEventListener('click',async()=>{if(!confirm('Remove the public pickup location? Customers will no longer be able to choose pickup.'))return;try{await api('/pickup-location',{method:'DELETE'});msg='Pickup location removed.';V.pickup()}catch(x){$('#pickup-error').textContent=x.message}});
+},
 async account(){
   const ps=await api('/partners'),a=ME.account;
   $('#v').innerHTML=`<h2>${ME.admin?'Platform':'Shop'} Eganow wallet</h2><p>${a?`Eganow transfers are directed to <b>${h(a.accountName)}</b> (${h(a.paypartnerCode)}, ${h(a.accountNo)}).`:'Set the Mobile Money wallet or bank account that should receive transfers through the Eganow payment system.'}</p><form class="card" id="af"><label>Eganow network or bank<select id="pc">${ps.map(p=>`<option value="${h(p.paypartnerCode)}" data-t="${h(p.transType)}">${h(p.paypartnerCode)} (${p.transType=='MOMO'?'Mobile Money':'Bank'})</option>`).join('')}</select></label><label>Wallet or account number<input id="an" required inputmode="numeric"></label><div id="nm"></div><small class="m">Mobile Money names are checked automatically. For banks, type the name exactly as the bank has it.</small><p class="err" id="ae" role="alert"></p><button class="b">Save wallet details</button></form>`;
