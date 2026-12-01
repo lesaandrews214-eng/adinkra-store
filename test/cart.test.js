@@ -66,6 +66,14 @@ test('limits additions by selected variant stock and the per-product cap', () =>
     ...cart,
     [cartItemKey('variant', 'M', 'Black')]: 2
   }, product, 'M', 'Black'), 0);
+  assert.equal(getRemainingForSelection(cart, product, 'M', 'Black', 2), 0);
+  assert.deepEqual(normalizeCart({
+    [cartItemKey('variant', 'M', 'Black')]: 2,
+    [cartItemKey('variant', 'L', 'Black')]: 5
+  }, products, 3), {
+    [cartItemKey('variant', 'M', 'Black')]: 2,
+    [cartItemKey('variant', 'L', 'Black')]: 1
+  });
 });
 
 test('returns cart lines with inventory from the selected variant', () => {

@@ -79,6 +79,8 @@ export default function CartDialog({
   const lines = useMemo(() => getCartLines(cart, products), [cart, products]);
   const pickupLocation = useMemo(() => pickupLocationForCart(lines), [lines]);
   const deliveryOptions = useMemo(() => Object.entries(catalog?.delivery || {}), [catalog?.delivery]);
+  const maxOrderQuantity = catalog?.limits?.orderQuantity ?? 0;
+  const paymentPolling = catalog?.paymentPolling;
   const subtotal = lines.reduce((sum, line) => sum + line.product.price * line.quantity, 0);
   const freeOver = Number(catalog?.freeOver) || 0;
   const deliveryFee = fulfillment === 'pickup' || subtotal >= freeOver
@@ -127,7 +129,7 @@ export default function CartDialog({
       const current = Number(previous[line.key] || 0);
       if (amount > 0) {
         const productQuantity = getProductCartQuantity(previous, line.product.id);
-        if (current >= line.stock || productQuantity >= 50) return previous;
+        if (current >= line.stock || productQuantity >= maxOrderQuantity) return previous;
         return { ...previous, [line.key]: current + 1 };
       }
 
@@ -147,8 +149,8 @@ export default function CartDialog({
   }
 
   function schedulePoll(orderId, attempt) {
-    const delay = attempt < 100 ? 3000 : 15000;
-    if (attempt >= 100) setStatusKey('paymentWaitNote');
+    const delay = attempt < paymentPolling.quickAttempts ? paymentPolling.quickIntervalMs : paymentPolling.slowIntervalMs;
+    if (attempt >= paymentPolling.quickAttempts) setStatusKey('paymentWaitNote');
     pollTimerRef.current = setTimeout(() => pollOrder(orderId, attempt + 1), delay);
   }
 
@@ -169,7 +171,7 @@ export default function CartDialog({
         return;
       }
     } catch {
-      setStatusKey(attempt >= 100 ? 'paymentWaitNote' : 'confirming');
+      setStatusKey(attempt >= paymentPolling.quickAttempts ? 'paymentWaitNote' : 'confirming');
     }
     schedulePoll(orderId, attempt);
   }
@@ -349,7 +351,7 @@ export default function CartDialog({
                       <button
                         type="button"
                         onClick={() => changeQuantity(line, 1)}
-                        disabled={line.quantity >= line.stock || getProductCartQuantity(cart, line.product.id) >= 50}
+                        disabled={line.quantity >= line.stock || getProductCartQuantity(cart, line.product.id) >= maxOrderQuantity}
                         aria-label={t('addOne')}
                       >
                         +
@@ -449,6 +451,7 @@ export default function CartDialog({
                       onChange={setDeliveryPoint}
                       label={t('deliveryPinMap')}
                       t={t}
+                      mapConfig={catalog.map}
                     />
                     <p id="delivery-method-label" className="form-group-label">{t('deliveryFee')}</p>
                     <div className="option-grid delivery-options" role="group" aria-labelledby="delivery-method-label">
@@ -472,7 +475,7 @@ export default function CartDialog({
                 ) : (
                   <>
                     <p className="pickup-address">{t('pickupAt')} <strong>{pickupLocation.address}</strong></p>
-                    <MapPicker location={pickupLocation} readOnly label={t('pickupLocationMap')} t={t} />
+                    <MapPicker location={pickupLocation} readOnly label={t('pickupLocationMap')} t={t} mapConfig={catalog.map} />
                   </>
                 )}
 

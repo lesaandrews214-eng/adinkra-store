@@ -20,7 +20,7 @@ function readStoredCart() {
 function priceText(amount, currency, locale) {
   const formattingLocale = locale === 'tw' ? 'en-GH' : locale;
   const value = Number(amount);
-  return `${currency || 'GHS'} ${Number.isFinite(value) ? value.toLocaleString(formattingLocale, { maximumFractionDigits: 2 }) : '0'}`;
+  return `${currency || ''} ${Number.isFinite(value) ? value.toLocaleString(formattingLocale, { maximumFractionDigits: 2 }) : '0'}`.trim();
 }
 
 function variantChoices(product) {
@@ -91,7 +91,7 @@ export default function StorefrontApp() {
 
   useEffect(() => {
     if (!catalog) return;
-    setCart(current => normalizeCart(current, catalog.products));
+    setCart(current => normalizeCart(current, catalog.products, catalog.limits.orderQuantity));
   }, [catalog]);
 
   useEffect(() => {
@@ -156,8 +156,8 @@ export default function StorefrontApp() {
   const selectedChoices = variantChoices(selectedProduct);
   const selectedHasVariants = Boolean(selectedProduct?.variants?.length);
   const detailRemaining = selectedHasVariants
-    ? getRemainingForSelection(cart, selectedProduct, detailSize, detailColor)
-    : getRemainingForSelection(cart, selectedProduct);
+    ? getRemainingForSelection(cart, selectedProduct, detailSize, detailColor, catalog?.limits?.orderQuantity)
+    : getRemainingForSelection(cart, selectedProduct, '', '', catalog?.limits?.orderQuantity);
 
   function setShop(value) {
     setShopFilter(value);
@@ -169,7 +169,7 @@ export default function StorefrontApp() {
 
   function openDetails(product) {
     const firstAvailable = product.variants?.find(variant =>
-      getRemainingForSelection(cart, product, variant.size, variant.color) > 0
+      getRemainingForSelection(cart, product, variant.size, variant.color, catalog?.limits?.orderQuantity) > 0
     ) || product.variants?.[0];
     setDetailSize(firstAvailable?.size || '');
     setDetailColor(firstAvailable?.color || '');
@@ -184,7 +184,7 @@ export default function StorefrontApp() {
   }
 
   function addProduct(product, size = '', color = '', quantity = 1) {
-    const remaining = getRemainingForSelection(cart, product, size, color);
+    const remaining = getRemainingForSelection(cart, product, size, color, catalog?.limits?.orderQuantity);
     if (quantity > remaining) return false;
     const key = cartItemKey(product.id, size, color);
     setCart(current => ({ ...current, [key]: Number(current[key] || 0) + quantity }));
@@ -195,11 +195,11 @@ export default function StorefrontApp() {
   function changeDetailSize(value) {
     const matchingVariants = (selectedProduct?.variants || []).filter(variant => variant.size === value);
     const currentColorAvailable = matchingVariants.some(variant =>
-      variant.color === detailColor && getRemainingForSelection(cart, selectedProduct, value, detailColor) > 0
+      variant.color === detailColor && getRemainingForSelection(cart, selectedProduct, value, detailColor, catalog?.limits?.orderQuantity) > 0
     );
     const nextColor = currentColorAvailable
       ? detailColor
-      : matchingVariants.find(variant => getRemainingForSelection(cart, selectedProduct, value, variant.color) > 0)?.color || '';
+      : matchingVariants.find(variant => getRemainingForSelection(cart, selectedProduct, value, variant.color, catalog?.limits?.orderQuantity) > 0)?.color || '';
     setDetailSize(value);
     setDetailColor(nextColor);
     setDetailQuantity(1);
@@ -376,7 +376,7 @@ export default function StorefrontApp() {
             <div className="product-grid">
               {filteredProducts.map(product => {
                 const hasVariants = Boolean(product.variants?.length);
-                const remaining = getRemainingForSelection(cart, product);
+                const remaining = getRemainingForSelection(cart, product, '', '', catalog?.limits?.orderQuantity);
                 return (
                   <article className="product-card" key={product.id}>
                     <button
@@ -515,7 +515,7 @@ export default function StorefrontApp() {
                         <option
                           key={size}
                           value={size}
-                          disabled={!selectedChoices.colors.length && getRemainingForSelection(cart, selectedProduct, size, '') < 1}
+                          disabled={!selectedChoices.colors.length && getRemainingForSelection(cart, selectedProduct, size, '', catalog?.limits?.orderQuantity) < 1}
                         >
                           {size}
                         </option>
@@ -531,7 +531,7 @@ export default function StorefrontApp() {
                         <option
                           key={color}
                           value={color}
-                          disabled={getRemainingForSelection(cart, selectedProduct, detailSize, color) < 1}
+                          disabled={getRemainingForSelection(cart, selectedProduct, detailSize, color, catalog?.limits?.orderQuantity) < 1}
                         >
                           {color}
                         </option>

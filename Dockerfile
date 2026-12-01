@@ -1,4 +1,6 @@
-FROM node:22-alpine AS frontend-build
+ARG NODE_VERSION=22
+
+FROM node:${NODE_VERSION}-alpine AS frontend-build
 
 WORKDIR /app
 COPY package*.json ./
@@ -7,8 +9,10 @@ COPY vite.config.js ./
 COPY client ./client
 RUN npm run build
 
-FROM node:22-alpine
+FROM node:${NODE_VERSION}-alpine
 
+ARG PORT=3000
+ENV PORT=${PORT}
 ENV NODE_ENV=production
 WORKDIR /app
 
@@ -22,6 +26,6 @@ COPY --from=frontend-build /app/dist ./dist
 RUN mkdir -p /app/data && chown -R node:node /app
 USER node
 
-EXPOSE 3000
+EXPOSE ${PORT}
 
 CMD ["node", "server.js"]

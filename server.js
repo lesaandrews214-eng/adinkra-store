@@ -6,12 +6,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadConfig } from './config.js';
 
-const E = process.env, dir = path.dirname(fileURLToPath(import.meta.url));
+const E = process.env, config = loadConfig(E), dir = path.dirname(fileURLToPath(import.meta.url));
 const need = ['EGANOW_BASE_URL','EGANOW_USERNAME','EGANOW_PASSWORD','EGANOW_X_AUTH','COUNTRY_CODE','CURRENCY','LANGUAGE_ID','PUBLIC_URL','ADMIN_API_KEY', 'SESSION_SECRET'];
 const missing = need.filter(k => !String(E[k] || '').trim());
 if (missing.length) { console.error('Missing environment variables: ' + missing.join(', ')); process.exit(1); }
-const base = E.EGANOW_BASE_URL.trim().replace(/\/+$/, ''), pub = E.PUBLIC_URL.trim().replace(/\/+$/, ''), fee = Number(E.PLATFORM_FEE_PERCENT || 0);
+const base = E.EGANOW_BASE_URL.trim().replace(/\/+$/, ''), pub = E.PUBLIC_URL.trim().replace(/\/+$/, ''), fee = config.platformFeePercent;
 try {
   const providerUrl = new URL(base);
   if (!['http:', 'https:'].includes(providerUrl.protocol)) throw new Error();
@@ -19,19 +20,61 @@ try {
   console.error('EGANOW_BASE_URL must be a valid HTTP(S) API base URL configured for your account.');
   process.exit(1);
 }
+try {
+  if (new URL(pub).protocol !== 'https:') throw new Error();
+} catch {
+  console.error('PUBLIC_URL must be a valid HTTPS URL reachable by Eganow callbacks.');
+  process.exit(1);
+}
 const countryCode = E.COUNTRY_CODE.trim(), languageId = E.LANGUAGE_ID.trim().toLowerCase();
 const cat = JSON.parse(fs.readFileSync(path.join(dir, 'catalog.json'), 'utf8'));
 const seedProductIds = new Set(cat.products.map(p => p.id));
-const DB = E.DB_PATH || './data/db.json', FINAL = ['SUCCESSFUL', 'FAILED', 'EXPIRED', 'CANCELLED'];
+const DB = config.dbPath, FINAL = ['SUCCESSFUL', 'FAILED', 'EXPIRED', 'CANCELLED'];
 let db = { records: {}, accounts: {} };
 try { db = JSON.parse(fs.readFileSync(DB, 'utf8')); } catch {}
 const save = () => { fs.mkdirSync(path.dirname(DB), { recursive: true }); fs.writeFileSync(DB, JSON.stringify(db)); };
 const money = n => Math.round(n * 100) / 100;
+const megabytes = bytes => String(Number((bytes / 1024 / 1024).toFixed(2)));
 const validCoordinates = (lat, lon) => lat !== null && lat !== undefined && String(lat).trim() !== '' && lon !== null && lon !== undefined && String(lon).trim() !== '' && Number.isFinite(Number(lat)) && Number(lat) >= -90 && Number(lat) <= 90 && Number.isFinite(Number(lon)) && Number(lon) >= -180 && Number(lon) <= 180;
-const UP = path.join(path.dirname(DB), 'uploads');
-db.records ||= {}; db.accounts ||= {}; db.tenants ||= {}; db.products ||= {}; db.settings ||= { freeOver: cat.freeOver, delivery: cat.delivery };
+const UP = path.join(path.dirname(path.resolve(DB)), 'uploads');
+db.records ||= {}; db.accounts ||= {}; db.tenants ||= {}; db.products ||= {};
+db.settings ||= { freeOver: config.freeDeliveryThreshold, delivery: config.deliveryOptions };
 const geocodeCache = new Map(), geocodeRequests = new Map();
 let geocodeQueue = Promise.resolve(), nextGeocodeAt = 0;
+const publicLimits = {
+  orderQuantity: config.limits.orderQuantity,
+  productOptions: config.limits.productOptions,
+  productVariants: config.limits.productVariants,
+  productImages: config.limits.productImages,
+  productImageBytes: config.limits.productImageBytes,
+  productImageDimension: config.limits.productImageDimension,
+  productImageJpegQuality: config.limits.productImageJpegQuality,
+  productImportBytes: config.limits.productImportBytes,
+  productImportRows: config.limits.productImportRows,
+  productName: config.limits.productName,
+  productSku: config.limits.productSku,
+  productCategory: config.limits.productCategory,
+  productDescription: config.limits.productDescription,
+  productTag: config.limits.productTag,
+  productEmoji: config.limits.productEmoji,
+  productOptionsInput: config.limits.productOptionsInput,
+  pickupAddress: config.limits.pickupAddress,
+  shopName: config.limits.shopName,
+  deliveryText: config.limits.deliveryText
+};
+const publicMap = {
+  tileUrl: config.map.tileUrl,
+  tileAttribution: config.map.tileAttribution,
+  viewUrlTemplate: config.map.viewUrlTemplate,
+  searchCountry: config.map.searchCountry,
+  defaultCenter: config.map.defaultCenter,
+  maxZoom: config.map.maxZoom,
+  defaultZoom: config.map.defaultZoom,
+  detailZoom: config.map.detailZoom,
+  searchMinLength: config.map.searchMinLength,
+  searchMaxLength: config.map.searchMaxLength
+};
+const publicPaymentPolling = config.paymentPolling;
 const variantKey = (size = '', color = '') => JSON.stringify([String(size || ''), String(color || '')]);
 function adjustStock(product, line, amount) {
   if (line.size || line.color) {
@@ -64,7 +107,7 @@ function assertInventoryCompatible(productId, nextVariants, previousVariants = [
   }
 }
 if (!Object.keys(db.products).length && !Object.keys(db.tenants).length) { // first start only: demo products, claimed by the first shop created with "demo products" ticked
-  for (const p of cat.products) db.products[p.id] = { ...p, tenantId: '*seed*', stock: 20, active: true, image: '' };
+  for (const p of cat.products) db.products[p.id] = { ...p, tenantId: '*seed*', stock: config.seedProductStock, active: true, image: '' };
   save();
 }
 function restock(rec) { for (const l of rec.lines || []) if (db.products[l.id]) adjustStock(db.products[l.id], l, l.qty); rec.restocked = true; }
@@ -78,10 +121,9 @@ class EganowError extends Error {
     this.uncertain = uncertain;
   }
 }
-const requestTimeout = 20000;
 async function providerFetch(url, options = {}) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), requestTimeout);
+  const timeout = setTimeout(() => controller.abort(), config.eganow.requestTimeoutMs);
   try {
     return await fetch(url, { ...options, signal: controller.signal });
   } catch (e) {
@@ -111,7 +153,7 @@ async function token(force) {
     if (!r.ok || j.isSuccess !== true || typeof j.developerJwtToken !== 'string' || !j.developerJwtToken) {
       throw new EganowError('Eganow authentication failed (HTTP ' + r.status + ')', { status: r.status });
     }
-    tok = { v: j.developerJwtToken, exp: Date.now() + 55 * 60e3 };
+    tok = { v: j.developerJwtToken, exp: Date.now() + config.eganow.tokenCacheMs };
     return tok.v;
   })();
   try { return await tokenFlight; }
@@ -133,7 +175,7 @@ async function partners() {
   const r = await eg('/api/partners/search', { countryCode, languageId });
   if (!r.ok) throw new Error('Payment partner lookup failed (HTTP ' + r.status + ')');
   if (!Array.isArray(r.data)) throw new Error('Payment partner lookup returned an unexpected response');
-  pc = { v: r.data, exp: Date.now() + 6e5 };
+  pc = { v: r.data, exp: Date.now() + config.eganow.partnerCacheMs };
   return pc.v;
 }
 
@@ -151,11 +193,11 @@ function price(items, ship, fulfillment = 'delivery') {
   }
   const productTotals = new Map();
   for (const line of want.values()) productTotals.set(line.id, (productTotals.get(line.id) || 0) + line.qty);
-  if ([...productTotals.values()].some(qty => qty > 50)) throw new Error('You can order no more than 50 of one product.');
+  if ([...productTotals.values()].some(qty => qty > config.limits.orderQuantity)) throw new Error(`You can order no more than ${config.limits.orderQuantity} of one product.`);
   let sub = 0; const byTenant = {}, lines = [];
   for (const { id, size, color, qty: q } of want.values()) {
     const p = db.products[id];
-    if (!p || !p.active || !(q >= 1 && q <= 50)) throw new Error('An item in your cart is no longer available.');
+    if (!p || !p.active || !(q >= 1 && q <= config.limits.orderQuantity)) throw new Error('An item in your cart is no longer available.');
     let available = p.stock;
     if ((p.variants || []).length) {
       const variant = p.variants.find(v => variantKey(v.size, v.color) === variantKey(size, color));
@@ -187,7 +229,7 @@ async function reconcile(rec) {
     if (order) { refreshSettlement(order); save(); }
   }
   if (rec.type === 'order' && ['FAILED', 'EXPIRED', 'CANCELLED'].includes(rec.status) && !rec.restocked) { restock(rec); save(); }
-  if (rec.type === 'order' && rec.status === 'SUCCESSFUL' && E.AUTO_SETTLE === 'true' && !rec.settled) await settle(rec);
+  if (rec.type === 'order' && rec.status === 'SUCCESSFUL' && config.autoSettle && !rec.settled) await settle(rec);
 }
 
 // ---- Settlement: collection balance -> payout balance -> tenant / platform account
@@ -273,7 +315,7 @@ async function settle(rec) {
 }
 
 // ---- Routes
-const app = express(); app.set('trust proxy', 1); app.use((req, res, next) => req.path.endsWith('/image') ? next() : express.json({ limit: '20kb' })(req, res, next));
+const app = express(); app.set('trust proxy', config.trustProxyHops); app.use((req, res, next) => req.path.endsWith('/image') ? next() : express.json({ limit: config.jsonBodyLimitBytes })(req, res, next));
 app.use('/uploads', express.static(UP));
 app.use('/vendor/leaflet', express.static(path.join(dir, 'node_modules/leaflet/dist')));
 const reactBuild = path.join(dir, 'dist');
@@ -283,32 +325,42 @@ app.get(['/app', '/app/*'], (req, res) => {
   if (!fs.existsSync(entry)) return res.status(404).send('The React app has not been built. Run npm run build.');
   res.sendFile(entry);
 });
+app.get('/dashboard.html', (req, res, next) => {
+  const entry = path.join(reactBuild, 'dashboard.html');
+  if (!fs.existsSync(entry)) return next();
+  res.sendFile(entry);
+});
 app.use(express.static(path.join(dir, 'public')));
 
 app.get('/api/maps/search', async (req, res) => {
   const query = String(req.query.q || '').trim().replace(/\s+/g, ' ');
-  if (query.length < 2 || query.length > 100) return res.status(400).json({ error: 'Search for a community or landmark using 2 to 100 characters.' });
+  if (query.length < config.map.searchMinLength || query.length > config.map.searchMaxLength) {
+    return res.status(400).json({ error: `Search for a community or landmark using ${config.map.searchMinLength} to ${config.map.searchMaxLength} characters.` });
+  }
   const key = query.toLocaleLowerCase('en');
   if (geocodeCache.has(key)) return res.json(geocodeCache.get(key));
   const now = Date.now();
-  if (geocodeRequests.size >= 5000) {
-    let remove = 1000;
+  if (geocodeRequests.size >= config.map.searchMaxTrackedIps) {
+    let remove = config.map.searchEvictIps;
     for (const ip of geocodeRequests.keys()) {
       geocodeRequests.delete(ip);
       if (--remove === 0) break;
     }
   }
-  const recent = (geocodeRequests.get(req.ip) || []).filter(time => time > now - 60000);
-  if (recent.length >= 10) return res.status(429).json({ error: 'Map search limit reached. Wait a minute before searching again.' });
+  const recent = (geocodeRequests.get(req.ip) || []).filter(time => time > now - config.map.searchWindowMs);
+  if (recent.length >= config.map.searchRequestsPerWindow) {
+    const waitMinutes = Math.max(1, Math.ceil(config.map.searchWindowMs / 60000));
+    return res.status(429).json({ error: `Map search limit reached. Wait ${waitMinutes} minute${waitMinutes === 1 ? '' : 's'} before searching again.` });
+  }
   recent.push(Date.now()); geocodeRequests.set(req.ip, recent);
 
   const lookup = geocodeQueue.then(async () => {
     const delay = Math.max(0, nextGeocodeAt - Date.now());
     if (delay) await new Promise(resolve => setTimeout(resolve, delay));
-    nextGeocodeAt = Date.now() + 1100;
-    const url = new URL('https://nominatim.openstreetmap.org/search');
-    url.search = new URLSearchParams({ format: 'jsonv2', limit: '1', countrycodes: 'gh', q: query }).toString();
-    const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), requestTimeout);
+    nextGeocodeAt = Date.now() + config.map.searchMinIntervalMs;
+    const url = new URL(config.map.searchUrl);
+    url.search = new URLSearchParams({ format: 'jsonv2', limit: '1', countrycodes: config.map.searchCountry, q: query }).toString();
+    const controller = new AbortController(), timeout = setTimeout(() => controller.abort(), config.map.searchTimeoutMs);
     try {
       const response = await fetch(url, {
         headers: { Accept: 'application/json', 'User-Agent': `AdinkraCoStore/1.0 (+${pub})` },
@@ -326,7 +378,7 @@ app.get('/api/maps/search', async (req, res) => {
     const result = await lookup;
     if (!result) return res.status(404).json({ error: 'No matching place found. Search for a nearby community or landmark, or place the pin on the map.' });
     geocodeCache.set(key, result);
-    if (geocodeCache.size > 500) geocodeCache.delete(geocodeCache.keys().next().value);
+    if (geocodeCache.size > config.map.searchCacheMaxEntries) geocodeCache.delete(geocodeCache.keys().next().value);
     res.json(result);
   } catch (e) {
     console.error('OpenStreetMap place search failed:', e.message);
@@ -357,7 +409,10 @@ app.get('/api/catalog', async (_q, res) => {
   } catch (e) {
     paymentProviderAvailable = false;
   }
-  res.json({ ...db.settings, products, shops, currency: E.CURRENCY, partners: availablePartners, paymentProviderAvailable });
+  res.json({
+    ...db.settings, products, shops, currency: E.CURRENCY, partners: availablePartners,
+    paymentProviderAvailable, limits: publicLimits, map: publicMap, paymentPolling: publicPaymentPolling
+  });
 });
 
 app.post('/api/checkout', async (req, res) => {
@@ -428,7 +483,7 @@ app.post('/api/callback/eganow', (req, res) => {
 
 app.get('/api/orders/:id', async (req, res) => {
   const rec = db.records[req.params.id]; if (!rec || rec.type !== 'order') return res.sendStatus(404);
-  if (!FINAL.includes(rec.status) && Date.now() - (rec.last || 0) > 4000) await reconcile(rec).catch(() => {});
+  if (!FINAL.includes(rec.status) && Date.now() - (rec.last || 0) > config.orderStatusRefreshMs) await reconcile(rec).catch(() => {});
   res.json({ status: rec.status, reason: rec.reason || null });
 });
 
@@ -485,21 +540,32 @@ async function payoutAccount({ paypartnerCode, accountNo, accountName }) {
 }
 
 app.post('/api/owner/login', (req, res) => {
-  const a = tries[req.ip] = (tries[req.ip] || []).filter(t => t > Date.now() - 9e5);
-  if (a.length >= 10) return res.status(429).json({ error: 'Too many attempts. Try again in 15 minutes.' });
+  const a = tries[req.ip] = (tries[req.ip] || []).filter(t => t > Date.now() - config.login.windowMs);
+  if (a.length >= config.login.maxAttempts) {
+    const minutes = Math.max(1, Math.ceil(config.login.windowMs / 60000));
+    return res.status(429).json({ error: `Too many attempts. Try again in ${minutes} minutes.` });
+  }
   const { email, password, adminKey } = req.body; let t;
   if (adminKey) { const x = Buffer.from(String(adminKey)), y = Buffer.from(E.ADMIN_API_KEY); if (x.length === y.length && crypto.timingSafeEqual(x, y)) t = '*'; }
   else { const s = Object.values(db.tenants).find(s => s.email === String(email || '').trim().toLowerCase()); if (s && check(String(password || ''), s.pass)) t = s.id; }
   if (!t) { a.push(Date.now()); return res.status(401).json({ error: 'Wrong login details.' }); }
-  res.json({ token: sign({ t, e: Date.now() + 8 * 36e5 }) });
+  res.json({ token: sign({ t, e: Date.now() + config.sessionTtlMs }) });
 });
-app.get('/api/owner/me', auth, (req, res) => res.json({ admin: req.who.t === '*', shop: req.who.t === '*' ? 'Platform admin' : db.tenants[req.who.t]?.name, shopId: req.who.t === '*' ? null : req.who.t, currency: E.CURRENCY, account: mask(ownerKey(req)) }));
+app.get('/api/owner/me', auth, (req, res) => res.json({
+  admin: req.who.t === '*',
+  shop: req.who.t === '*' ? 'Platform admin' : db.tenants[req.who.t]?.name,
+  shopId: req.who.t === '*' ? null : req.who.t,
+  currency: E.CURRENCY,
+  account: mask(ownerKey(req)),
+  limits: publicLimits,
+  map: publicMap
+}));
 
 app.get('/api/owner/pickup-location', auth, own, (req, res) => res.json(db.tenants[req.who.t]?.pickupLocation || null));
 app.put('/api/owner/pickup-location', auth, own, (req, res) => {
   const tenant = db.tenants[req.who.t];
   if (!tenant) return res.sendStatus(404);
-  const address = String(req.body.address || '').trim().slice(0, 200);
+  const address = String(req.body.address || '').trim().slice(0, config.limits.pickupAddress);
   const lat = Number(req.body.lat), lon = Number(req.body.lon);
   if (!address || !validCoordinates(lat, lon)) return bad(res, new Error('Enter the public pickup address and choose its exact position on the map.'));
   tenant.pickupLocation = { address, lat, lon };
@@ -534,11 +600,11 @@ const optionList = (value, label) => {
     const option = String(entry ?? '').trim(), key = option.toLocaleLowerCase('en');
     if (option && !seen.has(key)) { seen.add(key); options.push(option); }
   }
-  if (options.length > 20) throw new Error(`Use no more than 20 ${label.toLowerCase()} options.`);
+  if (options.length > config.limits.productOptions) throw new Error(`Use no more than ${config.limits.productOptions} ${label.toLowerCase()} options.`);
   return options;
 };
 const fields = b => {
-  const name = String(b.name || '').trim().slice(0, 80), price = money(Number(b.price));
+  const name = String(b.name || '').trim().slice(0, config.limits.productName), price = money(Number(b.price));
   const legacyStock = Math.floor(Number(b.stock ?? 0));
   const sizes = optionList(b.sizes, 'Size'), colors = optionList(b.colors, 'Color');
   if (!name || !(price > 0) || !Number.isFinite(legacyStock) || legacyStock < 0) throw new Error('Enter a name, a price above 0 and a stock number.');
@@ -547,7 +613,9 @@ const fields = b => {
   const combinations = hasVariants
     ? (sizes.length ? sizes : ['']).flatMap(size => (colors.length ? colors : ['']).map(color => ({ size, color })))
     : [];
-  if (combinations.length > 100) throw new Error('A product can have no more than 100 size/color combinations.');
+  if (combinations.length > config.limits.productVariants) {
+    throw new Error(`A product can have no more than ${config.limits.productVariants} size/color combinations.`);
+  }
 
   const supplied = b.variants === undefined ? [] : b.variants;
   if (!Array.isArray(supplied)) throw new Error('Variant stock must be a list.');
@@ -567,9 +635,11 @@ const fields = b => {
   }));
   const stock = variants.length ? variants.reduce((sum, variant) => sum + variant.stock, 0) : legacyStock;
   return {
-    name, sku: String(b.sku || '').trim().slice(0, 40), cat: String(b.cat || 'General').trim().slice(0, 40) || 'General',
-    price, stock, sizes, colors, variants, description: String(b.description || '').trim().slice(0, 280),
-    tag: String(b.tag || '').trim().slice(0, 20), emoji: String(b.emoji || '🛍️').slice(0, 8), active: b.active !== false
+    name, sku: String(b.sku || '').trim().slice(0, config.limits.productSku),
+    cat: String(b.cat || 'General').trim().slice(0, config.limits.productCategory) || 'General',
+    price, stock, sizes, colors, variants, description: String(b.description || '').trim().slice(0, config.limits.productDescription),
+    tag: String(b.tag || '').trim().slice(0, config.limits.productTag),
+    emoji: String(b.emoji || '🛍️').slice(0, config.limits.productEmoji), active: b.active !== false
   };
 };
 const skuKey = sku => String(sku || '').trim().toLocaleLowerCase('en');
@@ -579,11 +649,11 @@ function assertUniqueSku(tenantId, sku, excludeId) {
     throw new Error('That SKU is already used by another product in your shop.');
   }
 }
-const productUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }).single('file');
+const productUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: config.limits.productImportBytes } }).single('file');
 const receiveProductUpload = (req, res, next) => productUpload(req, res, e => {
   if (!e) return next();
   const error = e instanceof multer.MulterError && e.code === 'LIMIT_FILE_SIZE'
-    ? 'Upload files must be 5 MB or smaller.'
+    ? `Upload files must be ${megabytes(config.limits.productImportBytes)} MB or smaller.`
     : 'Upload one CSV or XLSX file.';
   res.status(400).json({ error });
 });
@@ -611,7 +681,9 @@ app.post('/api/owner/products/import', auth, own, receiveProductUpload, async (r
       ? parseCsv(req.file.buffer.toString('utf8'), { bom: true, skip_empty_lines: true, trim: true })
       : await readSheet(req.file.buffer);
     if (rows.length < 2) throw new Error('The spreadsheet must contain a header row and at least one product row.');
-    if (rows.length > 2001) throw new Error('Upload no more than 2,000 product rows at a time.');
+    if (rows.length > config.limits.productImportRows + 1) {
+      throw new Error(`Upload no more than ${config.limits.productImportRows.toLocaleString('en')} product rows at a time.`);
+    }
     const columns = new Map([
       ['id', 'id'], ['productid', 'id'], ['sku', 'sku'], ['name', 'name'],
       ['category', 'cat'], ['cat', 'cat'], ['price', 'price'], ['stock', 'stock'],
@@ -739,15 +811,20 @@ app.delete('/api/owner/products/:id', auth, own, (req, res) => {
   for (const image of [...new Set([...(Array.isArray(p.images) ? p.images : []), p.image].filter(Boolean))]) fs.rm(path.join(UP, path.basename(image)), () => {});
   delete db.products[p.id]; save(); res.json({ ok: true });
 });
-app.post('/api/owner/products/:id/image', auth, own, express.json({ limit: '24mb' }), (req, res) => {
+app.post('/api/owner/products/:id/image', auth, own, express.json({ limit: config.limits.productImageRequestBytes }), (req, res) => {
   const p = db.products[req.params.id]; if (!p || p.tenantId !== req.who.t) return res.sendStatus(404);
   const dataUrls = Array.isArray(req.body.dataUrls) ? req.body.dataUrls : [req.body.dataUrl];
-  if (!dataUrls.length || dataUrls.length > 8) return res.status(400).json({ error: 'Choose between 1 and 8 product photos.' });
+  if (!dataUrls.length || dataUrls.length > config.limits.productImages) {
+    return res.status(400).json({ error: `Choose between 1 and ${config.limits.productImages} product photos.` });
+  }
   const uploads = [];
   for (const dataUrl of dataUrls) {
     const m = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
     if (!m) return res.status(400).json({ error: 'Use PNG, JPG or WebP photos.' });
-    const buf = Buffer.from(m[2], 'base64'); if (buf.length > 2e6) return res.status(400).json({ error: 'Each photo must be 2 MB or smaller.' });
+    const buf = Buffer.from(m[2], 'base64');
+    if (buf.length > config.limits.productImageBytes) {
+      return res.status(400).json({ error: `Each photo must be ${megabytes(config.limits.productImageBytes)} MB or smaller.` });
+    }
     uploads.push({ ext: m[1] === 'jpeg' ? 'jpg' : m[1], buf });
   }
   fs.mkdirSync(UP, { recursive: true });
@@ -770,7 +847,7 @@ app.post('/api/owner/products/:id/image', auth, own, express.json({ limit: '24mb
 const STAGES = ['Paid', 'Packed', 'Dispatched', 'Delivered'];
 const PICKUP_STAGES = ['Paid', 'Ready for pickup', 'Collected'];
 const stake = (req, r) => req.who.t === '*' || r.byTenant[req.who.t] !== undefined;
-app.get('/api/owner/orders', auth, (req, res) => res.json(Object.values(db.records).filter(r => r.type === 'order' && r.status === 'SUCCESSFUL' && stake(req, r)).sort((a, b) => b.createdAt - a.createdAt).slice(0, 200)
+app.get('/api/owner/orders', auth, (req, res) => res.json(Object.values(db.records).filter(r => r.type === 'order' && r.status === 'SUCCESSFUL' && stake(req, r)).sort((a, b) => b.createdAt - a.createdAt).slice(0, config.orderHistoryLimit)
   .map(r => ({
     id: r.id, short: r.id.slice(0, 8).toUpperCase(), at: r.createdAt,
     customer: r.customer, total: r.total, fulfillment: r.fulfillment || 'delivery',
@@ -795,8 +872,9 @@ app.post('/api/owner/shops', auth, adminOnly, async (req, res) => {
     try { account = await payoutAccount(req.body.account); }
     catch (e) { return bad(res, e); }
   }
-  const id = String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) + '-' + crypto.randomBytes(2).toString('hex');
-  db.tenants[id] = { id, name: String(name).trim(), email: em, pass: hash(String(password)) };
+  const shopName = String(name).trim().slice(0, config.limits.shopName);
+  const id = shopName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) + '-' + crypto.randomBytes(2).toString('hex');
+  db.tenants[id] = { id, name: shopName, email: em, pass: hash(String(password)) };
   if (account) db.accounts['tenant:' + id] = account;
   if (demo) for (const p of Object.values(db.products)) if (p.tenantId === '*seed*') p.tenantId = id;
   save(); res.json({ id });
@@ -807,7 +885,11 @@ app.put('/api/owner/settings', auth, adminOnly, (req, res) => {
     const d = {};
     for (const [k, v] of Object.entries(req.body.delivery || {})) {
       if (!/^\w+$/.test(k) || !String(v.label || '').trim() || !(Number(v.fee) >= 0)) throw new Error('Each delivery option needs a name and a fee.');
-      d[k] = { label: String(v.label).trim().slice(0, 40), fee: money(Number(v.fee)), note: String(v.note || '').trim().slice(0, 40) };
+      d[k] = {
+        label: String(v.label).trim().slice(0, config.limits.deliveryText),
+        fee: money(Number(v.fee)),
+        note: String(v.note || '').trim().slice(0, config.limits.deliveryText)
+      };
     }
     if (!Object.keys(d).length || !(Number(req.body.freeOver) >= 0)) throw new Error('Check the delivery settings.');
     db.settings = { delivery: d, freeOver: money(Number(req.body.freeOver)) }; save(); res.json(db.settings);
@@ -831,4 +913,4 @@ app.get('/api/owner/payout/:id', auth, adminOnly, async (req, res) => {
   res.json({ payoutId: rec.id, status: rec.status, stage: rec.stage, reason: rec.reason || null });
 });
 
-app.listen(process.env.PORT || 3000, () => console.log('Store running'));
+app.listen(config.port, () => console.log(`Store running on port ${config.port}`));

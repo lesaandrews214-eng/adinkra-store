@@ -1,16 +1,4 @@
 {
- "freeOver": 800,
- "delivery": {
-  "accra": {
-   "label": "Accra same day",
-   "fee": 25
-  },
-  "region": {
-   "label": "Other regions",
-   "fee": 45,
-   "note": "2 to 4 days"
-  }
- },
  "products": [
   {
    "id": "p1",

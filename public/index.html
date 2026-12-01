@@ -319,14 +319,18 @@ const hasVariants=p=>Array.isArray(p.variants)&&p.variants.length>0;
 const cartItemKey=(id,size="",color="")=>JSON.stringify([String(id),String(size||""),String(color||"")]);
 const parseCartKey=key=>{try{const parsed=JSON.parse(key);if(Array.isArray(parsed)&&parsed.length===3)return parsed.map(value=>String(value||""))}catch{}return [String(key),"",""]};
 const variantFor=(p,size="",color="")=>(p.variants||[]).find(v=>v.size===size&&v.color===color);
-const variantRemaining=(p,v)=>Math.max(0,v.stock-(cart[cartItemKey(p.id,v.size,v.color)]||0));
+const productCartQuantity=id=>Object.entries(cart).reduce((total,[key,quantity])=>parseCartKey(key)[0]===id?total+Number(quantity||0):total,0);
+const variantRemaining=(p,v)=>Math.max(0,Math.min(v.stock-(cart[cartItemKey(p.id,v.size,v.color)]||0),CFG.limits.orderQuantity-productCartQuantity(p.id)));
 function migrateCart(){
-  const migrated={};
+  const migrated={},productQuantities=new Map(),limit=CFG.limits.orderQuantity;
   for(const [oldKey,rawQty] of Object.entries(cart)){
     const [id,size,color]=parseCartKey(oldKey),p=P.find(item=>item.id===id),qty=Math.floor(Number(rawQty));
     if(!p||!(qty>0))continue;
     if(hasVariants(p)?!variantFor(p,size,color):Boolean(size||color))continue;
-    const key=cartItemKey(id,size,color);migrated[key]=(migrated[key]||0)+qty;
+    const accepted=Math.min(qty,Math.max(0,limit-(productQuantities.get(id)||0)));
+    if(!accepted)continue;
+    const key=cartItemKey(id,size,color);migrated[key]=(migrated[key]||0)+accepted;
+    productQuantities.set(id,(productQuantities.get(id)||0)+accepted);
   }
   cart=migrated;
 }
@@ -372,7 +376,7 @@ function grid(){
   $("#catalog-count").textContent=t("catalogCount",{shown:matches.length,total:all.length});
   $("#grid").innerHTML=matches.length?matches.map(p=>{
     const image=productImages(p)[0],name=localeName(p);
-    return `<article class="card"><button class="product-open" data-detail="${escAttr(p.id)}" aria-label="${escAttr(t("viewDetails")+" "+name)}"><div class="pic" style="${tile(p.color)}">${p.tag?`<i>${esc(localeTag(p.tag))}</i>`:""}${image?`<img src="${escAttr(image)}" alt="" loading="lazy">`:`<span aria-hidden="true">${esc(p.emoji)}</span>`}</div></button><div class="info"><h3><button class="product-name" data-detail="${escAttr(p.id)}">${esc(name)}</button></h3><small>${esc(localeCategory(p.cat))}</small>${!activeShopId&&p.shopName?`<small class="shop-byline">${t("soldBy")} ${esc(p.shopName)}</small>`:""}${p.description?`<p class="product-description">${esc(p.description)}</p>`:''}<div class="row"><span class="price">${fmt(p.price)}</span>${p.stock>0?hasVariants(p)?`<button class="add" data-detail="${escAttr(p.id)}">${t("chooseOptions")}</button>`:`<button class="add" data-a="${escAttr(p.id)}">${t("addToCart")}</button>`:`<small>${t("soldOut")}</small>`}</div></div></article>`;
+    return `<article class="card"><button class="product-open" data-detail="${escAttr(p.id)}" aria-label="${escAttr(t("viewDetails")+" "+name)}"><div class="pic" style="${tile(p.color)}">${p.tag?`<i>${esc(localeTag(p.tag))}</i>`:""}${image?`<img src="${escAttr(image)}" alt="" loading="lazy">`:`<span aria-hidden="true">${esc(p.emoji)}</span>`}</div></button><div class="info"><h3><button class="product-name" data-detail="${escAttr(p.id)}">${esc(name)}</button></h3><small>${esc(localeCategory(p.cat))}</small>${!activeShopId&&p.shopName?`<small class="shop-byline">${t("soldBy")} ${esc(p.shopName)}</small>`:""}${p.description?`<p class="product-description">${esc(p.description)}</p>`:''}<div class="row"><span class="price">${fmt(p.price)}</span>${p.stock>0?hasVariants(p)?`<button class="add" data-detail="${escAttr(p.id)}">${t("chooseOptions")}</button>`:remainingForSelection(p,"","")>0?`<button class="add" data-a="${escAttr(p.id)}">${t("addToCart")}</button>`:`<small>${t("soldOut")}</small>`:`<small>${t("soldOut")}</small>`}</div></div></article>`;
   }).join(""):`<div class="empty-state"><p>${t("emptyResults")}</p><button type="button" data-reset-filters>${t("resetFilters")}</button></div>`;
 }
 function renderProductDetail(message=""){
@@ -388,8 +392,9 @@ function renderProductDetail(message=""){
   if(images.length>1){$("#detail-gallery").addEventListener("scroll",updateGalleryControls,{passive:true});updateGalleryControls()}
 }
 function remainingForSelection(p,size,color){
-  if(hasVariants(p)){const variant=variantFor(p,size,color);return variant?variantRemaining(p,variant):0}
-  return Math.max(0,p.stock-(cart[cartItemKey(p.id)]||0));
+  const productLimit=Math.max(0,CFG.limits.orderQuantity-productCartQuantity(p.id));
+  if(hasVariants(p)){const variant=variantFor(p,size,color);return variant?Math.max(0,Math.min(variant.stock-(cart[cartItemKey(p.id,size,color)]||0),productLimit)):0}
+  return Math.max(0,Math.min(p.stock-(cart[cartItemKey(p.id)]||0),productLimit));
 }
 function optionHasStock(p,dimension,value){
   const size=dimension==="size"?value:detailSize,color=dimension==="color"?value:detailColor;
@@ -436,9 +441,9 @@ function setMapPin(lat,lon){
 }
 function initCheckoutMap(location=null){
   const element=$("#checkout-map");if(!element||!window.L)return;
-  const point=location?[Number(location.lat),Number(location.lon)]:deliveryPoint?[deliveryPoint.lat,deliveryPoint.lon]:[5.6037,-0.1870];
-  checkoutMap=L.map(element,{scrollWheelZoom:false}).setView(point,location?16:12);
-  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(checkoutMap);
+  const point=location?[Number(location.lat),Number(location.lon)]:deliveryPoint?[deliveryPoint.lat,deliveryPoint.lon]:[CFG.map.defaultCenter.latitude,CFG.map.defaultCenter.longitude];
+  checkoutMap=L.map(element,{scrollWheelZoom:false}).setView(point,location?CFG.map.detailZoom:CFG.map.defaultZoom);
+  L.tileLayer(CFG.map.tileUrl,{maxZoom:CFG.map.maxZoom,attribution:CFG.map.tileAttribution}).addTo(checkoutMap);
   if(location)L.marker(point).addTo(checkoutMap);
   else{
     checkoutMap.on("click",e=>setMapPin(e.latlng.lat,e.latlng.lng));
@@ -448,12 +453,12 @@ function initCheckoutMap(location=null){
 }
 async function searchMapPlace(){
   const query=$("#map-search-input").value.trim(),status=$("#map-error"),button=$("#map-search-button");
-  if(query.length<2){status.textContent=t("mapSearchNoPlace");return}
+  if(query.length<CFG.map.searchMinLength){status.textContent=t("mapSearchNoPlace");return}
   button.disabled=true;status.textContent="";
   try{
     const response=await fetch("/api/maps/search?q="+encodeURIComponent(query)),result=await response.json();
     if(!response.ok)throw new Error(result.error||t("mapSearchUnavailable"));
-    checkoutMap.setView([result.lat,result.lon],16);setMapPin(result.lat,result.lon);
+    checkoutMap.setView([result.lat,result.lon],CFG.map.detailZoom);setMapPin(result.lat,result.lon);
   }catch(error){status.textContent=error.message||t("mapSearchUnavailable")}
   finally{button.disabled=false}
 }
@@ -489,7 +494,7 @@ function render(){
     if(fulfillment=="pickup"&&!pickupEnabled)fulfillment="delivery";
     b.innerHTML=`<label>${t("fulfillment")}</label><div class="opts"><button class="opt" data-fulfillment="delivery" aria-pressed="${fulfillment=="delivery"}">${t("deliveryMode")}</button><button class="opt" data-fulfillment="pickup" aria-pressed="${fulfillment=="pickup"}" ${pickupEnabled?"":"disabled"}>${t("pickupMode")}</button></div>${!pickupEnabled?`<small class="map-note">${t("pickupUnavailable")}</small>`:""}
     <label for="n">${t("fullName")}</label><input id="n" autocomplete="name" value="${escAttr(checkoutValues.name)}"><label for="ph">${t("phone")}</label><input id="ph" type="tel" autocomplete="tel" placeholder="024 000 0000" value="${escAttr(checkoutValues.phone)}">
-    ${fulfillment=="delivery"?`<label for="ad">${t("address")}</label><input id="ad" autocomplete="street-address" value="${escAttr(checkoutValues.address)}"><label for="map-search-input">${t("findPlace")}</label><div class="map-search"><input id="map-search-input" maxlength="100" placeholder="${t("mapSearchPlaceholder")}"><button id="map-search-button" type="button">${t("search")}</button></div><small class="map-note">${t("mapPrivacy")}</small><div class="map-frame" id="checkout-map" role="application" aria-label="${t("deliveryPinMap")}"></div><small id="pin-status" class="map-status">${deliveryPoint?t("pinSelected"):t("pinPrompt")}</small><p class="map-error" id="map-error" role="status" aria-live="polite"></p>`:`<p class="map-note">${t("pickupAt")} <b>${esc(pickup?.address||"")}</b></p><div class="map-frame" id="checkout-map" role="img" aria-label="${t("pickupLocationMap")}"></div>`}
+    ${fulfillment=="delivery"?`<label for="ad">${t("address")}</label><input id="ad" autocomplete="street-address" value="${escAttr(checkoutValues.address)}"><label for="map-search-input">${t("findPlace")}</label><div class="map-search"><input id="map-search-input" maxlength="${CFG.map.searchMaxLength}" placeholder="${t("mapSearchPlaceholder")}"><button id="map-search-button" type="button">${t("search")}</button></div><small class="map-note">${t("mapPrivacy")}</small><div class="map-frame" id="checkout-map" role="application" aria-label="${t("deliveryPinMap")}"></div><small id="pin-status" class="map-status">${deliveryPoint?t("pinSelected"):t("pinPrompt")}</small><p class="map-error" id="map-error" role="status" aria-live="polite"></p>`:`<p class="map-note">${t("pickupAt")} <b>${esc(pickup?.address||"")}</b></p><div class="map-frame" id="checkout-map" role="img" aria-label="${t("pickupLocationMap")}"></div>`}
     ${fulfillment=="delivery"?`<label>${t("deliveryFee")}</label><div class="opts">${Object.entries(CFG.delivery).map(([k,d])=>`<button class="opt" data-s="${escAttr(k)}" aria-pressed="${ship==k}">${esc(localeDeliveryLabel(k))}<small>${sub()>=CFG.freeOver?t("free"):fmt(d.fee)}${d.note?", "+esc(d.note):""}</small></button>`).join("")}</div>`:""}
     <label>${t("paymentTrust")}</label><div class="opts">${mo.length?`<button class="opt" data-pm="momo" aria-pressed="${method=="momo"}">${t("mobileMoney")}</button>`:""}${cd.length?`<button class="opt" data-pm="card" aria-pressed="${method=="card"}">${t("card")}</button>`:""}</div>${sel}
     ${method=="momo"?`<label for="mm">${t("momoNumber")}</label><input id="mm" type="tel" placeholder="024 000 0000">`:`<label for="ch">${t("cardName")}</label><input id="ch" autocomplete="cc-name"><label for="cn">${t("cardNumber")}</label><input id="cn" inputmode="numeric" autocomplete="cc-number" maxlength="19"><div class="opts"><div><label for="ce">${t("expiry")}</label><input id="ce" placeholder="MM/YY" maxlength="5" autocomplete="cc-exp"></div><div><label for="cc">${t("cvc")}</label><input id="cc" inputmode="numeric" maxlength="4" autocomplete="cc-csc"></div></div>`}
@@ -555,9 +560,9 @@ async function poll(id,n=0){
     if(j.status=="SUCCESSFUL"){cart={};view="done";drawer(true);return render()}
     if(["FAILED","EXPIRED","CANCELLED"].includes(j.status)){window.reason=j.reason||"The payment was declined or timed out.";view="failed";drawer(true);return render()}
   }catch(e){}
-  if(n<100)setTimeout(()=>poll(id,n+1),3000);else{
+  if(n<CFG.paymentPolling.quickAttempts)setTimeout(()=>poll(id,n+1),CFG.paymentPolling.quickIntervalMs);else{
     window.cardIssue="We are still waiting for Eganow to confirm. Do not retry the payment; order "+window.oid+" is being checked.";
-    view="processing";render();setTimeout(()=>poll(id,n+1),15000)
+    view="processing";render();setTimeout(()=>poll(id,n+1),CFG.paymentPolling.slowIntervalMs)
   }
 }
 document.addEventListener("click",e=>{
@@ -570,8 +575,8 @@ document.addEventListener("click",e=>{
   else if(d.detailAdd!==undefined){const p=P.find(x=>x.id===detailId),remaining=p?remainingForSelection(p,detailSize,detailColor):0;if(p&&detailQty<=remaining){const key=cartItemKey(p.id,detailSize,detailColor);cart[key]=(cart[key]||0)+detailQty;badge();save();updateProductDetail(`${detailQty} × ${localeName(p)} ${t("cartAdded")}`)}}
   else if(d.resetFilters!==undefined){cat="All";catalogQuery="";sortMode="featured";$("#product-search").value="";$("#sort-select").value="featured";chips();grid()}
   else if(d.c){cat=d.c;chips();grid()}
-  else if(d.a!==undefined){const p=P.find(x=>x.id===d.a),key=cartItemKey(d.a);if(p&&(cart[key]||0)<p.stock)cart[key]=(cart[key]||0)+1;badge();save();const original=button.textContent;button.textContent="Added ✓";setTimeout(()=>button.textContent=original,900)}
-  else if(d.p!==undefined){const line=lines().find(item=>item.key===d.p);if(line&&cart[line.key]<line.stock)cart[line.key]++;render()}
+  else if(d.a!==undefined){const p=P.find(x=>x.id===d.a),key=cartItemKey(d.a);if(p&&(cart[key]||0)<p.stock&&productCartQuantity(p.id)<CFG.limits.orderQuantity)cart[key]=(cart[key]||0)+1;badge();save();const original=button.textContent;button.textContent="Added ✓";setTimeout(()=>button.textContent=original,900)}
+  else if(d.p!==undefined){const line=lines().find(item=>item.key===d.p);if(line&&cart[line.key]<line.stock&&productCartQuantity(line.p.id)<CFG.limits.orderQuantity)cart[line.key]++;render()}
   else if(d.m!==undefined){if(--cart[d.m]<=0)delete cart[d.m];render()}
   else if(d.fulfillment){saveCheckoutValues();fulfillment=d.fulfillment;render()}
   else if(d.s){ship=d.s;const s={n:$("#n")&&$("#n").value,p:$("#ph")&&$("#ph").value,a:$("#ad")&&$("#ad").value};render();$("#n").value=s.n;$("#ph").value=s.p;$("#ad").value=s.a}

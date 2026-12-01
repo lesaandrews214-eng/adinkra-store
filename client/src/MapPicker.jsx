@@ -2,9 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
-const defaultPoint = [5.6037, -0.187];
-
-export default function MapPicker({ location, onChange, readOnly = false, label, t }) {
+export default function MapPicker({ location, onChange, readOnly = false, label, t, mapConfig }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const markerRef = useRef(null);
@@ -17,13 +15,15 @@ export default function MapPicker({ location, onChange, readOnly = false, label,
 
   useEffect(() => {
     if (!containerRef.current) return undefined;
-    const initialPoint = location ? [Number(location.lat), Number(location.lon)] : defaultPoint;
+    const initialPoint = location
+      ? [Number(location.lat), Number(location.lon)]
+      : [mapConfig.defaultCenter.latitude, mapConfig.defaultCenter.longitude];
     const map = L.map(containerRef.current, { scrollWheelZoom: false })
-      .setView(initialPoint, location ? 16 : 12);
+      .setView(initialPoint, location ? mapConfig.detailZoom : mapConfig.defaultZoom);
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+    L.tileLayer(mapConfig.tileUrl, {
+      maxZoom: mapConfig.maxZoom,
+      attribution: mapConfig.tileAttribution
     }).addTo(map);
     mapRef.current = map;
 
@@ -58,7 +58,7 @@ export default function MapPicker({ location, onChange, readOnly = false, label,
       mapRef.current = null;
       markerRef.current = null;
     };
-  }, [readOnly]);
+  }, [readOnly, mapConfig]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -82,7 +82,7 @@ export default function MapPicker({ location, onChange, readOnly = false, label,
   async function searchPlace(event) {
     event.preventDefault();
     const searchTerm = query.trim();
-    if (searchTerm.length < 2) {
+    if (searchTerm.length < mapConfig.searchMinLength) {
       setSearchError(t('mapSearchNoPlace'));
       return;
     }
@@ -97,7 +97,7 @@ export default function MapPicker({ location, onChange, readOnly = false, label,
         throw new Error(t('mapSearchUnavailable'));
       }
       const point = L.latLng(Number(result.lat), Number(result.lon));
-      mapRef.current?.setView(point, 16);
+      mapRef.current?.setView(point, mapConfig.detailZoom);
       if (mapRef.current) {
         if (markerRef.current) markerRef.current.setLatLng(point);
         else {
@@ -125,7 +125,7 @@ export default function MapPicker({ location, onChange, readOnly = false, label,
             <input
               id="map-search-input"
               type="search"
-              maxLength={100}
+              maxLength={mapConfig.searchMaxLength}
               placeholder={t('mapSearchPlaceholder')}
               value={query}
               onChange={event => setQuery(event.target.value)}

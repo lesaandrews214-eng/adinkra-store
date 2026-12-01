@@ -1,3 +1,5 @@
+const DEFAULT_ORDER_QUANTITY = 50;
+
 export function cartItemKey(id, size = '', color = '') {
   return JSON.stringify([String(id), String(size || ''), String(color || '')]);
 }
@@ -16,9 +18,11 @@ export function findVariant(product, size = '', color = '') {
   return (product?.variants || []).find(variant => variant.size === size && variant.color === color);
 }
 
-export function normalizeCart(cart, products) {
+export function normalizeCart(cart, products, maxOrderQuantity = DEFAULT_ORDER_QUANTITY) {
   const productById = new Map(products.map(product => [product.id, product]));
   const normalized = {};
+  const productQuantities = new Map();
+  const orderLimit = Math.max(0, Math.floor(Number(maxOrderQuantity)) || 0);
 
   for (const [storedKey, rawQuantity] of Object.entries(cart || {})) {
     const [id, size, color] = parseCartKey(storedKey);
@@ -26,8 +30,12 @@ export function normalizeCart(cart, products) {
     const quantity = Math.floor(Number(rawQuantity));
     if (!product || !Number.isFinite(quantity) || quantity < 1) continue;
     if (product.variants?.length ? !findVariant(product, size, color) : Boolean(size || color)) continue;
+    const remaining = orderLimit - (productQuantities.get(id) || 0);
+    if (remaining <= 0) continue;
+    const acceptedQuantity = Math.min(quantity, remaining);
     const key = cartItemKey(id, size, color);
-    normalized[key] = (normalized[key] || 0) + quantity;
+    normalized[key] = (normalized[key] || 0) + acceptedQuantity;
+    productQuantities.set(id, (productQuantities.get(id) || 0) + acceptedQuantity);
   }
 
   return normalized;
@@ -57,7 +65,7 @@ export function getProductCartQuantity(cart, productId) {
   }, 0);
 }
 
-export function getRemainingForSelection(cart, product, size = '', color = '') {
+export function getRemainingForSelection(cart, product, size = '', color = '', maxOrderQuantity = DEFAULT_ORDER_QUANTITY) {
   if (!product) return 0;
   const hasVariants = Array.isArray(product.variants) && product.variants.length > 0;
   const variant = hasVariants ? findVariant(product, size, color) : null;
@@ -68,7 +76,7 @@ export function getRemainingForSelection(cart, product, size = '', color = '') {
   const availableStock = Number(stock);
   if (!Number.isFinite(availableStock) || availableStock < 0) return 0;
   const inCart = Number(cart?.[cartItemKey(product.id, size, color)] || 0);
-  const productLimit = Math.max(0, 50 - getProductCartQuantity(cart, product.id));
+  const productLimit = Math.max(0, Number(maxOrderQuantity) - getProductCartQuantity(cart, product.id));
   return Math.max(0, Math.min(availableStock - inCart, productLimit));
 }
 

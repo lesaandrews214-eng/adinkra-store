@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -74,7 +75,12 @@ test('shop payout registration and payment integration avoid duplicate transfer 
       ADMIN_API_KEY: 'local-test-admin-key',
       SESSION_SECRET: 'local-test-session-secret',
       PLATFORM_FEE_PERCENT: '0',
-      AUTO_SETTLE: 'false'
+      AUTO_SETTLE: 'false',
+      ORDER_MAX_QUANTITY: '7',
+      MAP_DEFAULT_LATITUDE: '6.5',
+      MAP_DEFAULT_LONGITUDE: '-1.2',
+      MAP_SEARCH_COUNTRY: 'CI',
+      MAP_SEARCH_MIN_LENGTH: '3'
     },
     stdio: ['ignore', 'ignore', 'pipe']
   });
@@ -95,15 +101,30 @@ test('shop payout registration and payment integration avoid duplicate transfer 
     assert.ok(ready, `server did not start: ${stderr}`);
 
     const base = `http://127.0.0.1:${port}`;
+    const dashboardResponse = await fetch(`${base}/dashboard.html`);
+    assert.equal(dashboardResponse.status, 200);
+    const dashboardHtml = await dashboardResponse.text();
+    if (existsSync(path.join(root, 'dist', 'dashboard.html'))) {
+      assert.match(dashboardHtml, /<title>Adinkra &amp; Co\. \| Dashboard<\/title>/);
+      const dashboardScript = dashboardHtml.match(/src="([^"]+dashboard-[^"]+\.js)"/)?.[1];
+      assert.ok(dashboardScript, 'expected the built React dashboard entry');
+      assert.equal((await fetch(new URL(dashboardScript, base))).status, 200);
+    }
     const catalogResponse = await fetch(`${base}/api/catalog`);
     const catalog = await catalogResponse.json();
     assert.equal(catalogResponse.status, 200);
+    assert.equal(catalog.limits.orderQuantity, 7);
+    assert.deepEqual(catalog.map.defaultCenter, { latitude: 6.5, longitude: -1.2 });
+    assert.equal(catalog.map.searchCountry, 'ci');
     assert.deepEqual(partnerSearch, { countryCode: 'LOCAL_COUNTRY', languageId: 'en' });
     const product = catalog.products.find(item => item.stock > 0);
     assert.ok(product, 'expected a seeded product with available stock');
     assert.equal((await fetch(`${base}/vendor/leaflet/leaflet.js`)).status, 200);
     const invalidMapSearch = await fetch(`${base}/api/maps/search?q=x`);
     assert.equal(invalidMapSearch.status, 400);
+    const belowConfiguredMapSearchMinimum = await fetch(`${base}/api/maps/search?q=xx`);
+    assert.equal(belowConfiguredMapSearchMinimum.status, 400);
+    assert.match((await belowConfiguredMapSearchMinimum.json()).error, /3 to 100 characters/);
 
     const missingDeliveryPin = await fetch(`${base}/api/checkout`, {
       method: 'POST',
