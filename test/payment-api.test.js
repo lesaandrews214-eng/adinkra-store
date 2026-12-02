@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 test('shop payout registration and payment integration avoid duplicate transfer calls', async () => {
-  let partnerSearch, collectionPayload, collectionAttempts = 0, transferAttempts = 0, pickupAmount;
+  let partnerSearch, collectionPayload, collectionAttempts = 0, transferAttempts = 0, pickupAmount, payoutTransactionId;
   const provider = createServer(async (req, res) => {
     let text = '';
     for await (const chunk of req) text += chunk;
@@ -40,8 +40,19 @@ test('shop payout registration and payment integration avoid duplicate transfer 
           : { isSuccess: false, message: 'Payment rejected' }));
     } else if (req.url === '/api/transactions/collection-to-payout') {
       transferAttempts++;
-      res.statusCode = 503;
-      res.end(JSON.stringify({ message: 'Temporary provider error' }));
+      if (transferAttempts === 1) {
+        res.end(JSON.stringify({ isSuccess: true, messageSuccessfulOrFailed: 'SUCCESSFUL' }));
+      } else {
+        res.statusCode = 503;
+        res.end(JSON.stringify({ message: 'Temporary provider error' }));
+      }
+    } else if (req.url === '/api/transactions/payout') {
+      payoutTransactionId = body.transactionId;
+      res.end(JSON.stringify({ isSuccess: true, transactionStatus: 'PENDING', eganowReferenceNo: 'LOCAL-PAYOUT' }));
+    } else if (req.url === '/api/transactions/status') {
+      res.end(JSON.stringify(body.transactionId === payoutTransactionId
+        ? { transactionStatus: 'SUCCESSFUL' }
+        : {}));
     } else {
       res.statusCode = 404;
       res.end(JSON.stringify({}));
@@ -74,7 +85,7 @@ test('shop payout registration and payment integration avoid duplicate transfer 
       PUBLIC_URL: 'https://store.example.invalid',
       ADMIN_API_KEY: 'local-test-admin-key',
       SESSION_SECRET: 'local-test-session-secret',
-      PLATFORM_FEE_PERCENT: '0',
+      PLATFORM_FEE_PERCENT: '10',
       AUTO_SETTLE: 'false',
       ORDER_MAX_QUANTITY: '7',
       MAP_DEFAULT_LATITUDE: '6.5',
@@ -328,6 +339,50 @@ test('shop payout registration and payment integration avoid duplicate transfer 
     const ownerMe = await fetch(`${base}/api/owner/me`, { headers: { authorization: `Bearer ${ownerToken}` } });
     assert.equal((await ownerMe.json()).account.accountName, 'Local Test Wallet');
 
+    const ownerLedgerResponse = await fetch(`${base}/api/owner/ledger`, { headers: { authorization: `Bearer ${ownerToken}` } });
+    const ownerLedger = await ownerLedgerResponse.json();
+    assert.equal(ownerLedgerResponse.status, 200);
+    assert.equal(ownerLedger.summary.grossSales, shopProduct.price * 2);
+    const expectedPlatformFee = Math.round(shopProduct.price * 2 * 10) / 100;
+    const expectedShopEarnings = shopProduct.price * 2 - expectedPlatformFee;
+    assert.equal(ownerLedger.summary.platformFees, expectedPlatformFee);
+    assert.equal(ownerLedger.summary.netEarnings, expectedShopEarnings);
+    assert.equal(ownerLedger.summary.available, expectedShopEarnings);
+    assert.equal(ownerLedger.entries.length, 2);
+    const isolatedLedger = await fetch(`${base}/api/owner/ledger`, { headers: { authorization: `Bearer ${secondOwnerToken}` } });
+    assert.equal((await isolatedLedger.json()).summary.available, 0);
+
+    const ownerPayout = await fetch(`${base}/api/owner/payout`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ownerToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    assert.equal(ownerPayout.status, 200);
+    const ownerPayoutResult = await ownerPayout.json();
+    assert.equal(ownerPayoutResult.status, 'PENDING');
+    assert.equal(ownerPayoutResult.amount, expectedShopEarnings);
+    const reservedLedger = await (await fetch(`${base}/api/owner/ledger`, {
+      headers: { authorization: `Bearer ${ownerToken}` }
+    })).json();
+    assert.equal(reservedLedger.summary.available, 0);
+    assert.equal(reservedLedger.summary.pendingPayouts, expectedShopEarnings);
+    assert.equal(reservedLedger.transfers[0].stage, 'PAYOUT');
+    const ownerPayoutStatus = await fetch(`${base}/api/owner/payout/${ownerPayoutResult.payoutId}`, {
+      headers: { authorization: `Bearer ${ownerToken}` }
+    });
+    assert.equal((await ownerPayoutStatus.json()).status, 'SUCCESSFUL');
+    const paidLedger = await (await fetch(`${base}/api/owner/ledger`, {
+      headers: { authorization: `Bearer ${ownerToken}` }
+    })).json();
+    assert.equal(paidLedger.summary.available, 0);
+    assert.equal(paidLedger.summary.pendingPayouts, 0);
+    assert.equal(paidLedger.summary.paidOut, expectedShopEarnings);
+    assert.equal(paidLedger.transfers[0].status, 'SUCCESSFUL');
+    const crossShopPayout = await fetch(`${base}/api/owner/payout/${ownerPayoutResult.payoutId}`, {
+      headers: { authorization: `Bearer ${secondOwnerToken}` }
+    });
+    assert.equal(crossShopPayout.status, 404);
+
     const account = await fetch(`${base}/api/owner/account`, {
       method: 'PUT',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
@@ -351,12 +406,14 @@ test('shop payout registration and payment integration avoid duplicate transfer 
     });
     assert.equal(duplicate.status, 400);
     assert.match((await duplicate.json()).error, /still being confirmed/i);
-    assert.equal(transferAttempts, 1);
+    assert.equal(transferAttempts, 2);
 
     const payoutStatus = await fetch(`${base}/api/owner/payout/${payoutResult.payoutId}`, {
       headers: { authorization: `Bearer ${token}` }
     });
-    assert.equal((await payoutStatus.json()).status, 'SUBMISSION_UNKNOWN');
+    const payoutStatusResult = await payoutStatus.json();
+    assert.equal(payoutStatusResult.status, 'SUBMISSION_UNKNOWN');
+    assert.equal(payoutStatusResult.stage, 'INTERNAL_TRANSFER');
   } finally {
     if (child.exitCode === null) {
       child.kill('SIGTERM');

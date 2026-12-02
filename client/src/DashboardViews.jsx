@@ -763,6 +763,13 @@ export function AccountPage({ api, profile, onProfileChange }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [saving, setSaving] = useState(false);
+  const [ledger, setLedger] = useState(null);
+  const [ledgerLoading, setLedgerLoading] = useState(true);
+  const [ledgerError, setLedgerError] = useState('');
+  const [settlementBusy, setSettlementBusy] = useState(false);
+  const [settlementError, setSettlementError] = useState('');
+  const [settlementNotice, setSettlementNotice] = useState('');
+  const [checkingPayout, setCheckingPayout] = useState('');
   const [paypartnerCode, setPaypartnerCode] = useState(profile.account?.paypartnerCode || '');
   const [accountNo, setAccountNo] = useState('');
   const [accountName, setAccountName] = useState('');
@@ -776,8 +783,16 @@ export function AccountPage({ api, profile, onProfileChange }) {
     } catch (cause) { setError(cause.message); }
     finally { setLoading(false); }
   }, [api, profile.account?.paypartnerCode]);
-  useEffect(() => { load(); }, [load]);
+  const loadLedger = useCallback(async () => {
+    setLedgerLoading(true);
+    setLedgerError('');
+    try { setLedger(await api('/ledger')); }
+    catch (cause) { setLedgerError(cause.message); }
+    finally { setLedgerLoading(false); }
+  }, [api]);
+  useEffect(() => { load(); loadLedger(); }, [load, loadLedger]);
   const partner = partners.find(item => item.paypartnerCode === paypartnerCode);
+  const activeTransfer = ledger?.transfers.some(transfer => !finalPayoutStates.has(transfer.status));
 
   async function submit(event) {
     event.preventDefault();
@@ -795,6 +810,53 @@ export function AccountPage({ api, profile, onProfileChange }) {
       setNotice('Eganow wallet details saved.');
     } catch (cause) { setError(cause.message); }
     finally { setSaving(false); }
+  }
+
+  async function requestSettlement() {
+    setSettlementBusy(true);
+    setSettlementError('');
+    setSettlementNotice('');
+    try {
+      const result = await api('/payout', { method: 'POST', body: {} });
+      setSettlementNotice(`Eganow settlement ${result.status || 'submitted'}${result.payoutId ? ` · Reference ${result.payoutId}` : ''}.`);
+      await loadLedger();
+    } catch (cause) { setSettlementError(cause.message); }
+    finally { setSettlementBusy(false); }
+  }
+
+  async function checkSettlement(payoutId) {
+    setCheckingPayout(payoutId);
+    setSettlementError('');
+    try {
+      const result = await api(`/payout/${encodeURIComponent(payoutId)}`);
+      setSettlementNotice(`Eganow settlement ${result.status}.${result.reason ? ` ${result.reason}` : ''}`);
+      await loadLedger();
+    } catch (cause) { setSettlementError(cause.message); }
+    finally { setCheckingPayout(''); }
+  }
+
+  function exportLedger() {
+    if (!ledger) return;
+    const csvCell = value => `"${String(value ?? '').replaceAll('"', '""')}"`;
+    const rows = [
+      ['Type', 'Date', 'Reference', 'Status', 'Gross sales', 'Platform fee', 'Net earnings', 'Paid out', 'Pending payout', 'Available'],
+      ...ledger.entries.map(entry => [
+        'Sale', new Date(entry.at).toISOString(), entry.orderId, entry.paymentStatus,
+        entry.gross, entry.platformFee, entry.net, entry.paidOut, entry.reserved, entry.available
+      ]),
+      ...ledger.transfers.map(transfer => [
+        'Settlement', new Date(transfer.at).toISOString(), transfer.id, transfer.status,
+        '', '', '', transfer.status === 'SUCCESSFUL' ? transfer.amount : 0,
+        finalPayoutStates.has(transfer.status) ? 0 : transfer.amount, ''
+      ])
+    ];
+    const blob = new Blob([rows.map(row => row.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${String(ledger.shop || 'shop').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-settlement-ledger.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
   }
 
   if (loading || error && !partners.length) return <LoadState error={error} onRetry={load} />;
@@ -835,6 +897,86 @@ export function AccountPage({ api, profile, onProfileChange }) {
             <button className="dash-button dash-button-primary" type="submit" disabled={saving || !partners.length}>{saving ? 'Verifying…' : 'Save wallet details'}</button>
           </div>
         </form>
+      </section>
+      <section className="dash-editor">
+        <div className="dash-editor-heading">
+          <div><h2>Shop settlement ledger</h2><p>Sales are recorded after successful payment. Platform fees are fixed to the order’s original rate.</p></div>
+          <div className="dash-ledger-actions">
+            <button className="dash-button dash-button-secondary" type="button" onClick={exportLedger} disabled={!ledger}>Download CSV</button>
+            <button className="dash-button dash-button-secondary" type="button" onClick={loadLedger} disabled={ledgerLoading}>{ledgerLoading ? 'Refreshing…' : 'Refresh ledger'}</button>
+          </div>
+        </div>
+        <Notice error>{ledgerError || settlementError}</Notice>
+        {settlementNotice && <Notice>{settlementNotice}</Notice>}
+        {ledgerLoading && !ledger ? <LoadState /> : ledger && (
+          <>
+            <div className="dash-ledger-summary">
+              {[
+                ['Gross sales', ledger.summary.grossSales],
+                ['Platform fees', ledger.summary.platformFees],
+                ['Shop earnings', ledger.summary.netEarnings],
+                ['Paid out', ledger.summary.paidOut],
+                ['Pending payout', ledger.summary.pendingPayouts],
+                ['Available to settle', ledger.summary.available]
+              ].map(([label, amount]) => (
+                <article className="dash-ledger-metric" key={label}>
+                  <span>{label}</span>
+                  <strong>{money(amount, ledger.currency)}</strong>
+                </article>
+              ))}
+            </div>
+            {(ledger.summary.pendingCollections > 0 || ledger.summary.failedPayouts > 0) && (
+              <p className="dash-help dash-ledger-note">
+                {ledger.summary.pendingCollections > 0 && `${money(ledger.summary.pendingCollections, ledger.currency)} in customer payments is still pending confirmation. `}
+                {ledger.summary.failedPayouts > 0 && `${money(ledger.summary.failedPayouts, ledger.currency)} in failed settlements remains unpaid and available for a new request.`}
+              </p>
+            )}
+            <div className="dash-ledger-settlement">
+              <div><strong>Request settlement</strong><p>Transfer your available balance to the payout account above. An unconfirmed transfer is reserved until its status is checked.</p></div>
+              <button className="dash-button dash-button-primary" type="button" onClick={requestSettlement} disabled={settlementBusy || !profile.account || activeTransfer || ledger.summary.available <= 0}>
+                {settlementBusy ? 'Requesting…' : `Settle ${money(ledger.summary.available, ledger.currency)}`}
+              </button>
+            </div>
+            <div className="dash-ledger-table-wrap">
+              <table className="dash-ledger-table">
+                <thead><tr><th>Sale</th><th>Payment</th><th>Gross</th><th>Fee</th><th>Net</th><th>Paid out</th><th>Available</th><th>Settlement</th></tr></thead>
+                <tbody>
+                  {ledger.entries.map(entry => (
+                    <tr key={entry.orderId}>
+                      <td><strong>{entry.short}</strong><small>{new Date(entry.at).toLocaleString()}</small></td>
+                      <td>{entry.paymentStatus}</td>
+                      <td>{money(entry.gross, ledger.currency)}</td>
+                      <td>{money(entry.platformFee, ledger.currency)}</td>
+                      <td>{money(entry.net, ledger.currency)}</td>
+                      <td>{money(entry.paidOut, ledger.currency)}</td>
+                      <td>{money(entry.available, ledger.currency)}</td>
+                      <td>{entry.payouts.length ? entry.payouts.map(payout => `${payout.status} · ${money(payout.amount, ledger.currency)}`).join('; ') : entry.paymentStatus === 'SUCCESSFUL' ? 'Not settled' : '—'}</td>
+                    </tr>
+                  ))}
+                  {!ledger.entries.length && <tr><td colSpan="8">No sales recorded yet.</td></tr>}
+                </tbody>
+              </table>
+            </div>
+            <div className="dash-ledger-transfers">
+              <h3>Settlement history</h3>
+              {ledger.transfers.length ? ledger.transfers.map(transfer => (
+                <article className="dash-ledger-transfer" key={transfer.id}>
+                  <div><strong>{money(transfer.amount, ledger.currency)}</strong><small>{new Date(transfer.at).toLocaleString()} · {transfer.orderIds.length} order{transfer.orderIds.length === 1 ? '' : 's'}</small></div>
+                  <span className={`dash-status ${transfer.status === 'SUCCESSFUL' ? 'is-active' : transfer.status === 'FAILED' ? 'is-error' : 'is-pending'}`}>{transfer.status}</span>
+                  <small>{transfer.reference || transfer.id}</small>
+                  {!finalPayoutStates.has(transfer.status) && ['COLLECTION_TO_PAYOUT', 'INTERNAL_TRANSFER'].includes(transfer.stage) ? (
+                    <small>Collection-to-internal-transfer is awaiting confirmation. The amount stays reserved; verify this step with Eganow before retrying.</small>
+                  ) : !finalPayoutStates.has(transfer.status) && (
+                    <button className="dash-button dash-button-secondary" type="button" onClick={() => checkSettlement(transfer.id)} disabled={checkingPayout === transfer.id}>
+                      {checkingPayout === transfer.id ? 'Checking…' : 'Check status'}
+                    </button>
+                  )}
+                  {transfer.stage === 'PAYOUT' && !finalPayoutStates.has(transfer.status) && <small>Internal transfer complete · payout pending</small>}
+                </article>
+              )) : <p className="dash-help">No settlement transfers yet.</p>}
+            </div>
+          </>
+        )}
       </section>
     </div>
   );
@@ -947,7 +1089,12 @@ export function ShopsPage({ api, profile }) {
               <article className="dash-shop-row" key={shop.id}>
                 <span className="dash-shop-avatar" aria-hidden="true">{shop.name.trim().slice(0, 1).toUpperCase()}</span>
                 <div><h3>{shop.name}</h3><p>{shop.email}</p>{shop.phone && <p>SMS: {shop.phone}</p>}</div>
-                <div className="dash-shop-account"><span className="dash-detail-label">Eganow account</span><strong>{shop.account ? `${shop.account.accountName} · ${shop.account.accountNo}` : 'Not set'}</strong></div>
+                <div className="dash-shop-account">
+                  <span className="dash-detail-label">Eganow account</span>
+                  <strong>{shop.account ? `${shop.account.accountName} · ${shop.account.accountNo}` : 'Not set'}</strong>
+                  <span className="dash-detail-label">Available · {money(shop.settlement?.available, profile.currency)}</span>
+                  <small className="dash-help">Earned {money(shop.settlement?.netEarnings, profile.currency)} · Paid out {money(shop.settlement?.paidOut, profile.currency)}</small>
+                </div>
               </article>
             ))}
           </div>

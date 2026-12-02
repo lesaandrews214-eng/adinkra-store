@@ -243,7 +243,7 @@ function price(items, ship, fulfillment = 'delivery') {
 // ---- Status reconciliation: never trust a callback body, always re-check with the status API
 async function reconcile(rec) {
   if (FINAL.includes(rec.status)) return;
-  if (rec.type === 'payout' && rec.stage === 'COLLECTION_TO_PAYOUT') return;
+  if (rec.type === 'payout' && ['COLLECTION_TO_PAYOUT', 'INTERNAL_TRANSFER'].includes(rec.stage)) return;
   rec.last = Date.now();
   const r = await eg('/api/transactions/status', { transactionId: rec.id, languageId });
   const s = txStatus(r.data);
@@ -253,28 +253,122 @@ async function reconcile(rec) {
     save();
     if (rec.type === 'order' && s === 'SUCCESSFUL') await notifyPaidOrder(rec);
   }
-  if (rec.type === 'payout' && rec.orderId && FINAL.includes(rec.status)) {
-    const order = db.records[rec.orderId];
-    if (order) { refreshSettlement(order); save(); }
+  if (rec.type === 'payout' && FINAL.includes(rec.status)) {
+    const orderIds = new Set([
+      ...(rec.orderId ? [rec.orderId] : []),
+      ...(Array.isArray(rec.allocations) ? rec.allocations.map(allocation => allocation.orderId) : [])
+    ]);
+    for (const orderId of orderIds) {
+      const order = db.records[orderId];
+      if (order?.type === 'order') refreshSettlement(order);
+    }
+    if (orderIds.size) save();
   }
   if (rec.type === 'order' && ['FAILED', 'EXPIRED', 'CANCELLED'].includes(rec.status) && !rec.restocked) { restock(rec); save(); }
   if (rec.type === 'order' && rec.status === 'SUCCESSFUL' && config.autoSettle && !rec.settled) await settle(rec);
 }
 
-// ---- Settlement: collection balance -> payout balance -> tenant / platform account
+// ---- Settlement: collection -> Eganow internal transfer -> external payout
 function refreshSettlement(rec) {
   const statuses = Object.values(rec.payouts || {}).map(id => db.records[id]?.status || 'SUBMISSION_UNKNOWN');
   rec.settled = !statuses.length || statuses.every(s => s === 'SUCCESSFUL') ? 'DONE'
     : statuses.some(s => s === 'FAILED') ? 'FAILED' : 'PENDING';
 }
-async function payTo(owner, amount, narration, order) {
+function payoutAllocation(payout, orderId) {
+  if (Array.isArray(payout.allocations)) {
+    return money(payout.allocations.filter(allocation => allocation.orderId === orderId)
+      .reduce((sum, allocation) => sum + Number(allocation.amount || 0), 0));
+  }
+  return payout.orderId === orderId ? Number(payout.amount) || 0 : 0;
+}
+function shopLedger(tenantId) {
+  const owner = 'tenant:' + tenantId;
+  const payouts = Object.values(db.records).filter(record => record.type === 'payout' && record.owner === owner);
+  const orders = Object.values(db.records)
+    .filter(record => record.type === 'order' && Object.hasOwn(record.byTenant || {}, tenantId))
+    .sort((a, b) => b.createdAt - a.createdAt);
+  const entries = orders.map(order => {
+    const gross = money(Number(order.byTenant[tenantId]) || 0);
+    const orderPayouts = payouts.map(payout => ({
+      payout,
+      amount: payoutAllocation(payout, order.id)
+    })).filter(item => item.amount > 0);
+    const feePercent = Number.isFinite(Number(order.platformFeePercent)) ? Number(order.platformFeePercent) : fee;
+    const legacyPayout = orderPayouts.find(({ payout }) => !Array.isArray(payout.allocations));
+    const net = legacyPayout ? money(Math.min(gross, legacyPayout.amount)) : money(gross - money(gross * feePercent / 100));
+    const platformFee = money(gross - net);
+    const paidOut = money(orderPayouts.filter(item => item.payout.status === 'SUCCESSFUL')
+      .reduce((sum, item) => sum + item.amount, 0));
+    const reserved = money(orderPayouts.filter(item => !FINAL.includes(item.payout.status))
+      .reduce((sum, item) => sum + item.amount, 0));
+    const available = order.status === 'SUCCESSFUL' ? money(Math.max(0, net - paidOut - reserved)) : 0;
+    return {
+      orderId: order.id,
+      short: order.id.slice(0, 8).toUpperCase(),
+      at: order.createdAt,
+      paymentStatus: order.status,
+      gross,
+      platformFee,
+      net: order.status === 'SUCCESSFUL' ? net : 0,
+      paidOut: order.status === 'SUCCESSFUL' ? paidOut : 0,
+      reserved: order.status === 'SUCCESSFUL' ? reserved : 0,
+      available,
+      payouts: orderPayouts.map(({ payout, amount }) => ({
+        id: payout.id,
+        status: payout.status,
+        amount,
+        reference: payout.ref || null
+      }))
+    };
+  });
+  const successful = entries.filter(entry => entry.paymentStatus === 'SUCCESSFUL');
+  const transfers = payouts.map(payout => ({
+    id: payout.id,
+    at: payout.createdAt,
+    amount: Number(payout.amount) || 0,
+    status: payout.status,
+    stage: payout.stage,
+    reference: payout.ref || null,
+    orderIds: Array.isArray(payout.allocations)
+      ? payout.allocations.map(allocation => allocation.orderId)
+      : payout.orderId ? [payout.orderId] : []
+  })).sort((a, b) => b.at - a.at);
+  return {
+    currency: E.CURRENCY,
+    summary: {
+      grossSales: money(successful.reduce((sum, entry) => sum + entry.gross, 0)),
+      platformFees: money(successful.reduce((sum, entry) => sum + entry.platformFee, 0)),
+      netEarnings: money(successful.reduce((sum, entry) => sum + entry.net, 0)),
+      paidOut: money(successful.reduce((sum, entry) => sum + entry.paidOut, 0)),
+      pendingPayouts: money(successful.reduce((sum, entry) => sum + entry.reserved, 0)),
+      available: money(successful.reduce((sum, entry) => sum + entry.available, 0)),
+      pendingCollections: money(entries.filter(entry => entry.paymentStatus === 'PENDING')
+        .reduce((sum, entry) => sum + entry.gross, 0)),
+      failedPayouts: money(payouts.filter(payout => FINAL.includes(payout.status) && payout.status !== 'SUCCESSFUL')
+        .reduce((sum, payout) => sum + (Array.isArray(payout.allocations)
+          ? payout.allocations.reduce((allocationSum, allocation) => allocationSum + Number(allocation.amount || 0), 0)
+          : Number(payout.amount) || 0), 0))
+    },
+    entries,
+    transfers
+  };
+}
+async function payTo(owner, amount, narration, allocations = []) {
   const a = db.accounts[owner]; if (!a) throw new Error('No Eganow wallet destination set for ' + owner);
   const outstanding = Object.values(db.records).find(r => r.type === 'payout' && r.owner === owner && !FINAL.includes(r.status));
   if (outstanding) throw new Error('A previous Eganow wallet transfer is still being confirmed. Check its status before requesting another.');
   const id = crypto.randomUUID();
-  db.records[id] = { type: 'payout', id, owner, amount, status: 'PENDING', stage: 'COLLECTION_TO_PAYOUT', orderId: order?.id || null, createdAt: Date.now() };
+  db.records[id] = {
+    type: 'payout', id, owner, amount, status: 'PENDING', stage: 'INTERNAL_TRANSFER',
+    ...(allocations.length ? { allocations } : {}), createdAt: Date.now()
+  };
   const payoutKey = owner.startsWith('tenant:') ? owner.slice('tenant:'.length) : owner;
-  if (order) order.payouts[payoutKey] = id;
+  for (const allocation of allocations) {
+    const order = db.records[allocation.orderId];
+    if (!order || order.type !== 'order') continue;
+    order.payouts ||= {};
+    order.payouts[payoutKey] = id;
+  }
   save();
   let t;
   try {
@@ -291,13 +385,13 @@ async function payTo(owner, amount, narration, order) {
   const transferStatus = String(t.data.messageSuccessfulOrFailed || '').toUpperCase();
   if ((!t.ok && t.status >= 500) || (t.data.isSuccess === true && !['SUCCESSFUL', 'FAILED'].includes(transferStatus))) {
     db.records[id].status = 'SUBMISSION_UNKNOWN'; save();
-    const e = new EganowError('Eganow could not confirm the collection-to-payout transfer status.', { status: t.status, uncertain: true });
+    const e = new EganowError('Eganow could not confirm the collection-to-internal-transfer status.', { status: t.status, uncertain: true });
     e.transactionId = id;
     throw e;
   }
   if (!t.ok || t.data.isSuccess !== true || transferStatus !== 'SUCCESSFUL') {
     db.records[id].status = 'FAILED'; save();
-    throw new EganowError('Eganow collection-to-payout transfer failed (HTTP ' + t.status + ')', { status: t.status });
+    throw new EganowError('Eganow collection-to-internal-transfer step failed (HTTP ' + t.status + ')', { status: t.status });
   }
   db.records[id].stage = 'PAYOUT'; save();
   let p;
@@ -324,15 +418,21 @@ async function payTo(owner, amount, narration, order) {
     throw new EganowError('Eganow transfer request rejected (HTTP ' + p.status + ')', { status: p.status });
   }
   db.records[id].status = status || 'PENDING'; db.records[id].ref = p.data.eganowReferenceNo || null; save();
-  if (order) refreshSettlement(order);
+  for (const allocation of allocations) {
+    const order = db.records[allocation.orderId];
+    if (order?.type === 'order') refreshSettlement(order);
+  }
   return id;
 }
 async function settle(rec) {
   rec.settled = 'IN_PROGRESS'; rec.payouts = rec.payouts || {};
   try {
     for (const [t, amt] of Object.entries(rec.byTenant)) {
-      const share = money(amt * (100 - fee) / 100);
-      if (!rec.payouts[t] && share > 0) await payTo('tenant:' + t, share, 'Order ' + rec.id.slice(0, 8), rec);
+      const feePercent = Number.isFinite(Number(rec.platformFeePercent)) ? Number(rec.platformFeePercent) : fee;
+      const share = money(amt - money(amt * feePercent / 100));
+      if (!rec.payouts[t] && share > 0) {
+        await payTo('tenant:' + t, share, 'Order ' + rec.id.slice(0, 8), [{ orderId: rec.id, amount: share }]);
+      }
     }
     refreshSettlement(rec);
   } catch (e) {
@@ -474,7 +574,7 @@ app.post('/api/checkout', async (req, res) => {
     }
     for (const l of pr.lines) adjustStock(db.products[l.id], l, -l.qty); // reserve stock
     rec = db.records[id] = {
-      type: 'order', id, status: 'PENDING', ...pr, fulfillment,
+      type: 'order', id, status: 'PENDING', ...pr, platformFeePercent: fee, fulfillment,
       ship: fulfillment === 'delivery' ? ship : null, customer: orderCustomer,
       pickupLocation: fulfillment === 'pickup' ? { ...pickupLocation } : null,
       createdAt: Date.now()
@@ -889,6 +989,11 @@ app.get('/api/owner/orders', auth, (req, res) => res.json(Object.values(db.recor
     stages: r.fulfillment === 'pickup' ? PICKUP_STAGES : STAGES,
     lines: r.lines.filter(l => req.who.t === '*' || l.tenantId === req.who.t)
   }))));
+app.get('/api/owner/ledger', auth, own, (req, res) => {
+  const tenant = db.tenants[req.who.t];
+  if (!tenant) return res.sendStatus(404);
+  res.json({ shop: tenant.name, ...shopLedger(req.who.t) });
+});
 app.put('/api/owner/orders/:id', auth, (req, res) => {
   const r = db.records[req.params.id], stages = r?.fulfillment === 'pickup' ? PICKUP_STAGES : STAGES;
   if (!r || r.type !== 'order' || !stake(req, r) || !stages.includes(req.body.fulfil)) return res.sendStatus(400);
@@ -903,7 +1008,8 @@ app.get('/api/owner/shops', auth, adminOnly, (_q, res) => res.json(Object.values
   name,
   email,
   phone: phone ? `****${String(phone).replace(/\D/g, '').slice(-4)}` : '',
-  account: mask('tenant:' + id)
+  account: mask('tenant:' + id),
+  settlement: shopLedger(id).summary
 }))));
 app.post('/api/owner/shops', auth, adminOnly, async (req, res) => {
   const { name, email, password, demo, phone } = req.body, em = String(email || '').trim().toLowerCase();
@@ -939,8 +1045,21 @@ app.put('/api/owner/settings', auth, adminOnly, (req, res) => {
     db.settings = { delivery: d, freeOver: money(Number(req.body.freeOver)) }; save(); res.json(db.settings);
   } catch (e) { bad(res, e); }
 });
-app.post('/api/owner/payout', auth, adminOnly, async (req, res) => {
+app.post('/api/owner/payout', auth, async (req, res) => {
   try {
+    if (req.who.t !== '*') {
+      if (!db.tenants[req.who.t]) return res.sendStatus(404);
+      const owner = 'tenant:' + req.who.t;
+      const ledger = shopLedger(req.who.t);
+      const allocations = ledger.entries
+        .filter(entry => entry.paymentStatus === 'SUCCESSFUL' && entry.available > 0)
+        .sort((a, b) => a.at - b.at)
+        .map(entry => ({ orderId: entry.orderId, amount: entry.available }));
+      const amount = money(allocations.reduce((sum, allocation) => sum + allocation.amount, 0));
+      if (!(amount > 0)) throw new Error('There is no available balance to settle.');
+      const payoutId = await payTo(owner, amount, 'Shop settlement', allocations);
+      return res.json({ payoutId, amount, status: db.records[payoutId].status });
+    }
     const amt = money(Number(req.body.amount)); if (!(amt > 0)) throw new Error('Enter an amount above 0.');
     const payoutId = await payTo('platform', amt, 'Platform settlement');
     res.json({ payoutId, status: db.records[payoutId].status });
@@ -950,11 +1069,12 @@ app.post('/api/owner/payout', auth, adminOnly, async (req, res) => {
     res.status(e instanceof EganowError ? 502 : 400).json({ error: e.message });
   }
 });
-app.get('/api/owner/payout/:id', auth, adminOnly, async (req, res) => {
+app.get('/api/owner/payout/:id', auth, async (req, res) => {
   const rec = db.records[req.params.id];
-  if (!rec || rec.type !== 'payout' || rec.owner !== 'platform') return res.sendStatus(404);
+  const owner = req.who.t === '*' ? 'platform' : 'tenant:' + req.who.t;
+  if (!rec || rec.type !== 'payout' || rec.owner !== owner) return res.sendStatus(404);
   if (!FINAL.includes(rec.status)) await reconcile(rec).catch(() => {});
-  res.json({ payoutId: rec.id, status: rec.status, stage: rec.stage, reason: rec.reason || null });
+  res.json({ payoutId: rec.id, amount: rec.amount, status: rec.status, stage: rec.stage, reason: rec.reason || null });
 });
 
 app.listen(config.port, () => console.log(`Store running on port ${config.port}`));

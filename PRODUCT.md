@@ -10,6 +10,7 @@ web
 
 - Shoppers browse fashion and accessories in a shared public storefront and purchase from individual shops.
 - Shop owners manage their products, inventory, orders, pickup locations, and Eganow payout details.
+- Shop owners reconcile sales, platform fees, available earnings, and payout transfers through a per-shop settlement ledger.
 - A platform administrator configures shops, delivery options, and platform payment settings.
 
 ## Product Purpose
@@ -25,6 +26,7 @@ One public storefront can direct shoppers to a particular shop's shelf through a
 - Shoppers browse products, choose size and color variants when available, and pay by Mobile Money or card.
 - Orders support delivery or pickup at a shop's public address.
 - Shop owners manage their catalogs, stock, paid orders, pickup location, and Eganow wallet destination in a web dashboard.
+- The owner dashboard provides a shop-specific ledger of successful sales, platform fees, available balances, and settlement history.
 - Platform administration includes shop management, delivery configuration, and platform Eganow wallet operations.
 
 ## Capabilities and Constraints
@@ -33,6 +35,7 @@ One public storefront can direct shoppers to a particular shop's shelf through a
 - The catalog supports multiple shop owners, product variants, stock management, checkout, delivery, and pickup.
 - Map tiles use Leaflet and OpenStreetMap; place searches use the public Nominatim geocoder.
 - Payment configuration and currency are deployment settings; payment capabilities depend on the configured Eganow account.
+- Customer collections use the platform Eganow account; shop-specific accounting is maintained in the ledger and payouts go to each shop's saved destination.
 - Shop-specific share URLs open the relevant shop shelf within the shared storefront. Product preview URLs remain supported.
 - Existing product, checkout, fulfillment, localization, and payment behaviors must remain functional through UI changes.
 

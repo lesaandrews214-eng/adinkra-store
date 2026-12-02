@@ -13,7 +13,7 @@ const pageDetails = {
   products: ['Products', 'Manage listings, stock and the details shoppers see.'],
   orders: ['Orders', 'Review paid orders and update delivery or pickup progress.'],
   pickup: ['Pickup location', 'Set the public address and map pin customers visit.'],
-  account: ['Eganow wallet', 'Manage the account that receives Eganow transfers.'],
+  account: ['Wallet & ledger', 'Review shop earnings and manage Eganow settlements.'],
   shops: ['Shops', 'Create owner accounts and manage the shops on the platform.'],
   settings: ['Delivery & Eganow', 'Set delivery options and review platform transfers.']
 };
