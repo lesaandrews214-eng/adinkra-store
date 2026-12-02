@@ -286,7 +286,7 @@ const I=window.I18N,t=(key,vars)=>I.t(key,vars);
 let P=[],CFG={partners:[],delivery:{},shops:[],freeOver:0,currency:""},detailId=null,detailQty=1,detailSize="",detailColor="";
 const $=s=>document.querySelector(s),fmt=n=>CFG.currency+" "+n.toLocaleString("en-GH");
 let cart={},cat="All",view="cart",method="momo",ship="accra",fulfillment="delivery";
-let checkoutValues={name:"",phone:"",address:""},deliveryPoint=null,checkoutMap=null,checkoutMarker=null;
+let checkoutValues={name:"",phone:"",email:"",address:""},deliveryPoint=null,checkoutMap=null,checkoutMarker=null;
 let drawerOpener=null,activeShopId=new URLSearchParams(location.search).get("shop")||"",catalogQuery="",sortMode="featured";
 const localeName=p=>I.locales[I.locale()].products[p.id]||p.name;
 const localeCategory=c=>I.locales[I.locale()].categories[c]||c;
@@ -432,7 +432,7 @@ const sub=()=>lines().reduce((s,l)=>s+l.p.price*l.q,0);
 const pickupForCart=()=>{const L=lines(),shopId=L[0]?.p.shopId;if(!shopId||L.some(line=>line.p.shopId!==shopId))return null;const location=L[0].p.pickupLocation;return location&&Number.isFinite(Number(location.lat))&&Number.isFinite(Number(location.lon))?location:null};
 const fee=()=>fulfillment==="pickup"||sub()>=CFG.freeOver?0:(CFG.delivery[ship]?.fee||0);
 const total=()=>sub()+fee();
-function saveCheckoutValues(){checkoutValues={name:$("#n")?.value||"",phone:$("#ph")?.value||"",address:$("#ad")?.value||""}}
+function saveCheckoutValues(){checkoutValues={name:$("#n")?.value||"",phone:$("#ph")?.value||"",email:$("#em")?.value||"",address:$("#ad")?.value||""}}
 function setMapPin(lat,lon){
   deliveryPoint={lat:Number(lat),lon:Number(lon)};
   if(checkoutMarker)checkoutMarker.setLatLng([deliveryPoint.lat,deliveryPoint.lon]);
@@ -493,7 +493,7 @@ function render(){
     const pickup=pickupForCart(),pickupEnabled=Boolean(pickup);
     if(fulfillment=="pickup"&&!pickupEnabled)fulfillment="delivery";
     b.innerHTML=`<label>${t("fulfillment")}</label><div class="opts"><button class="opt" data-fulfillment="delivery" aria-pressed="${fulfillment=="delivery"}">${t("deliveryMode")}</button><button class="opt" data-fulfillment="pickup" aria-pressed="${fulfillment=="pickup"}" ${pickupEnabled?"":"disabled"}>${t("pickupMode")}</button></div>${!pickupEnabled?`<small class="map-note">${t("pickupUnavailable")}</small>`:""}
-    <label for="n">${t("fullName")}</label><input id="n" autocomplete="name" value="${escAttr(checkoutValues.name)}"><label for="ph">${t("phone")}</label><input id="ph" type="tel" autocomplete="tel" placeholder="024 000 0000" value="${escAttr(checkoutValues.phone)}">
+    <label for="n">${t("fullName")}</label><input id="n" autocomplete="name" value="${escAttr(checkoutValues.name)}"><label for="ph">${t("phone")}</label><input id="ph" type="tel" autocomplete="tel" placeholder="024 000 0000" value="${escAttr(checkoutValues.phone)}"><label for="em">Email (optional)</label><input id="em" type="email" autocomplete="email" placeholder="you@example.com" value="${escAttr(checkoutValues.email)}">
     ${fulfillment=="delivery"?`<label for="ad">${t("address")}</label><input id="ad" autocomplete="street-address" value="${escAttr(checkoutValues.address)}"><label for="map-search-input">${t("findPlace")}</label><div class="map-search"><input id="map-search-input" maxlength="${CFG.map.searchMaxLength}" placeholder="${t("mapSearchPlaceholder")}"><button id="map-search-button" type="button">${t("search")}</button></div><small class="map-note">${t("mapPrivacy")}</small><div class="map-frame" id="checkout-map" role="application" aria-label="${t("deliveryPinMap")}"></div><small id="pin-status" class="map-status">${deliveryPoint?t("pinSelected"):t("pinPrompt")}</small><p class="map-error" id="map-error" role="status" aria-live="polite"></p>`:`<p class="map-note">${t("pickupAt")} <b>${esc(pickup?.address||"")}</b></p><div class="map-frame" id="checkout-map" role="img" aria-label="${t("pickupLocationMap")}"></div>`}
     ${fulfillment=="delivery"?`<label>${t("deliveryFee")}</label><div class="opts">${Object.entries(CFG.delivery).map(([k,d])=>`<button class="opt" data-s="${escAttr(k)}" aria-pressed="${ship==k}">${esc(localeDeliveryLabel(k))}<small>${sub()>=CFG.freeOver?t("free"):fmt(d.fee)}${d.note?", "+esc(d.note):""}</small></button>`).join("")}</div>`:""}
     <label>${t("paymentTrust")}</label><div class="opts">${mo.length?`<button class="opt" data-pm="momo" aria-pressed="${method=="momo"}">${t("mobileMoney")}</button>`:""}${cd.length?`<button class="opt" data-pm="card" aria-pressed="${method=="card"}">${t("card")}</button>`:""}</div>${sel}
@@ -521,11 +521,12 @@ async function pay(){
   saveCheckoutValues();
   if(!v("#n")||!v("#ph")||(fulfillment=="delivery"&&(!v("#ad")||!deliveryPoint))) return err(t("enterCheckoutDetails"));
   if(v("#ph").replace(/\D/g,"").length<10) return err(t("invalidPhone"));
+  if(v("#em")&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v("#em"))) return err("Enter a valid email address or leave it blank.");
   let p;
   if(method=="momo"){if(v("#mm").replace(/\D/g,"").length<10) return err(t("invalidMoMo"));p={type:"MOMO",paypartnerCode:v("#pp"),msisdn:v("#mm").replace(/\s/g,"")}}
   else{const c=v("#cn").replace(/\D/g,""),e=v("#ce");if(c.length<13||!/^\d\d\/\d\d$/.test(e)||v("#cc").length<3||!v("#ch")) return err(t("invalidCard"));p={type:"CARD",paypartnerCode:v("#pp"),cardNumber:c,cardName:v("#ch"),expMonth:e.slice(0,2),expYear:e.slice(3),cvv:v("#cc")}}
   window.who=v("#n").split(" ")[0];window.cardIssue="";
-  const customer={name:v("#n"),phone:v("#ph"),address:fulfillment=="delivery"?v("#ad"):""};
+  const customer={name:v("#n"),phone:v("#ph"),...(v("#em")?{email:v("#em").toLowerCase()}:{}),address:fulfillment=="delivery"?v("#ad"):""};
   if(fulfillment=="delivery")customer.location=deliveryPoint;
   const body=JSON.stringify({items:lines().map(l=>({id:l.p.id,size:l.size,color:l.color,qty:l.q})),ship,fulfillment,customer,pay:p});
   view="processing";render();

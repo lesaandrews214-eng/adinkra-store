@@ -146,7 +146,7 @@ test('shop payout registration and payment integration avoid duplicate transfer 
       body: JSON.stringify({
         items: [{ id: product.id, qty: 1 }],
         ship: Object.keys(catalog.delivery)[0],
-        customer: { name: 'Test Buyer', phone: '0000000000', address: 'Local test address' },
+        customer: { name: 'Test Buyer', phone: '0000000000', email: 'buyer@example.com', address: 'Local test address' },
         pay: { type: 'MOMO', paypartnerCode: 'LOCAL_MOMO', msisdn: '0000000000' }
       })
     });
@@ -187,6 +187,7 @@ test('shop payout registration and payment integration avoid duplicate transfer 
       body: JSON.stringify({
         name: 'Local Test Shop',
         email: 'owner@example.invalid',
+        phone: '0240000000',
         password: 'local-owner-password',
         demo: true,
         account: { paypartnerCode: 'LOCAL_MOMO', accountNo: '0000000000' }
@@ -198,6 +199,7 @@ test('shop payout registration and payment integration avoid duplicate transfer 
     const createdShop = (await shops.json()).find(item => item.id === shop.id);
     assert.equal(createdShop.account.accountName, 'Local Test Wallet');
     assert.equal(createdShop.account.accountNo, '****0000');
+    assert.equal(createdShop.phone, '****0000');
 
     const bankShopCreation = await fetch(`${base}/api/owner/shops`, {
       method: 'POST',

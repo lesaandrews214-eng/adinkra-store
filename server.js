@@ -7,8 +7,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.js';
+import { createNotifier } from './notifications.js';
 
 const E = process.env, config = loadConfig(E), dir = path.dirname(fileURLToPath(import.meta.url));
+const notifier = createNotifier(config);
 const need = ['EGANOW_BASE_URL','EGANOW_USERNAME','EGANOW_PASSWORD','EGANOW_X_AUTH','COUNTRY_CODE','CURRENCY','LANGUAGE_ID','PUBLIC_URL','ADMIN_API_KEY', 'SESSION_SECRET'];
 const missing = need.filter(k => !String(E[k] || '').trim());
 if (missing.length) { console.error('Missing environment variables: ' + missing.join(', ')); process.exit(1); }
@@ -111,6 +113,28 @@ if (!Object.keys(db.products).length && !Object.keys(db.tenants).length) { // fi
   save();
 }
 function restock(rec) { for (const l of rec.lines || []) if (db.products[l.id]) adjustStock(db.products[l.id], l, l.qty); rec.restocked = true; }
+
+async function notifyPaidOrder(rec) {
+  if (!rec || rec.type !== 'order' || rec.status !== 'SUCCESSFUL') return;
+  rec.notifications ||= {};
+  if (rec.notifications.paid) return;
+  rec.notifications.paid = true;
+  const tenants = [...new Set((rec.lines || []).map(line => line.tenantId))]
+    .map(id => ({ id, ...db.tenants[id] }))
+    .filter(tenant => tenant && tenant.id);
+  await notifier.notifyOrderPaid({ order: rec, tenants, currency: E.CURRENCY });
+  save();
+}
+
+async function notifyFulfillmentStatus(rec, stage) {
+  if (!rec || rec.type !== 'order') return;
+  rec.notifications ||= {};
+  rec.notifications.fulfil ||= {};
+  if (rec.notifications.fulfil[stage]) return;
+  rec.notifications.fulfil[stage] = true;
+  await notifier.notifyFulfillment({ order: rec, stage, currency: E.CURRENCY });
+  save();
+}
 
 // ---- Eganow client: token (cached, 1h expiry) + Bearer + x-Auth on every call
 class EganowError extends Error {
@@ -223,7 +247,12 @@ async function reconcile(rec) {
   rec.last = Date.now();
   const r = await eg('/api/transactions/status', { transactionId: rec.id, languageId });
   const s = txStatus(r.data);
-  if (r.ok && s) { rec.status = s; rec.reason = r.data.reason || r.data.explanation || rec.reason; save(); }
+  if (r.ok && s) {
+    rec.status = s;
+    rec.reason = r.data.reason || r.data.explanation || rec.reason;
+    save();
+    if (rec.type === 'order' && s === 'SUCCESSFUL') await notifyPaidOrder(rec);
+  }
   if (rec.type === 'payout' && rec.orderId && FINAL.includes(rec.status)) {
     const order = db.records[rec.orderId];
     if (order) { refreshSettlement(order); save(); }
@@ -422,6 +451,10 @@ app.post('/api/checkout', async (req, res) => {
     const fulfillment = req.body.fulfillment || 'delivery';
     const name = String(customer.name || '').trim(), phone = String(customer.phone || '').trim();
     const address = String(customer.address || '').trim();
+    const email = String(customer.email || '').trim().toLowerCase();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: 'Enter a valid email address or leave it blank.' });
+    }
     if (!name || !phone || (fulfillment === 'delivery' && !address)) return res.status(400).json({ error: 'Enter your name and phone, plus a delivery address when using delivery.' });
     if (fulfillment === 'delivery' && req.body.fulfillment && !validCoordinates(customer.location?.lat, customer.location?.lon)) {
       return res.status(400).json({ error: 'Choose the delivery location on the map before paying.' });
@@ -435,7 +468,7 @@ app.post('/api/checkout', async (req, res) => {
       pickupLocation = db.tenants[[...tenantIds][0]]?.pickupLocation;
       if (!pickupLocation || !validCoordinates(pickupLocation.lat, pickupLocation.lon)) throw new Error('This shop has not set a pickup location. Choose delivery instead.');
     }
-    const orderCustomer = { name, phone, address: fulfillment === 'delivery' ? address : '' };
+    const orderCustomer = { name, phone, ...(email ? { email } : {}), address: fulfillment === 'delivery' ? address : '' };
     if (fulfillment === 'delivery' && validCoordinates(customer.location?.lat, customer.location?.lon)) {
       orderCustomer.location = { lat: Number(customer.location.lat), lon: Number(customer.location.lon) };
     }
@@ -463,6 +496,7 @@ app.post('/api/checkout', async (req, res) => {
       return res.status(402).json({ error: 'Eganow could not start this collection. Check the payment details and try again.' });
     }
     rec.status = status || 'PENDING'; rec.ref = r.data.eganowReferenceNo || null; save();
+    if (rec.status === 'SUCCESSFUL') await notifyPaidOrder(rec);
     res.json({ orderId: id, status: rec.status, redirectHtml: r.data.redirectHtml || r.data.redirectUrl || null });
   } catch (e) {
     if (rec && e instanceof EganowError && e.uncertain) {
@@ -858,14 +892,24 @@ app.get('/api/owner/orders', auth, (req, res) => res.json(Object.values(db.recor
 app.put('/api/owner/orders/:id', auth, (req, res) => {
   const r = db.records[req.params.id], stages = r?.fulfillment === 'pickup' ? PICKUP_STAGES : STAGES;
   if (!r || r.type !== 'order' || !stake(req, r) || !stages.includes(req.body.fulfil)) return res.sendStatus(400);
-  r.fulfil = req.body.fulfil; save(); res.json({ ok: true });
+  r.fulfil = req.body.fulfil; save();
+  notifyFulfillmentStatus(r, req.body.fulfil).catch(error => console.error('Fulfillment notification failed:', error.message));
+  res.json({ ok: true });
 });
 
 // platform admin: shops, delivery rules, platform payout
-app.get('/api/owner/shops', auth, adminOnly, (_q, res) => res.json(Object.values(db.tenants).map(({ id, name, email }) => ({ id, name, email, account: mask('tenant:' + id) }))));
+app.get('/api/owner/shops', auth, adminOnly, (_q, res) => res.json(Object.values(db.tenants).map(({ id, name, email, phone }) => ({
+  id,
+  name,
+  email,
+  phone: phone ? `****${String(phone).replace(/\D/g, '').slice(-4)}` : '',
+  account: mask('tenant:' + id)
+}))));
 app.post('/api/owner/shops', auth, adminOnly, async (req, res) => {
-  const { name, email, password, demo } = req.body, em = String(email || '').trim().toLowerCase();
+  const { name, email, password, demo, phone } = req.body, em = String(email || '').trim().toLowerCase();
+  const ownerPhone = String(phone || '').replace(/\D/g, '');
   if (!String(name || '').trim() || !em.includes('@') || String(password || '').length < 8) return bad(res, new Error('Enter a shop name, an email and a password of at least 8 characters.'));
+  if (ownerPhone && ownerPhone.length < 10) return bad(res, new Error('Enter a valid shop owner phone number or leave it blank.'));
   if (Object.values(db.tenants).some(s => s.email === em)) return bad(res, new Error('That email already has a shop.'));
   let account = null;
   if (req.body.account?.accountNo || req.body.account?.accountName) {
@@ -874,7 +918,7 @@ app.post('/api/owner/shops', auth, adminOnly, async (req, res) => {
   }
   const shopName = String(name).trim().slice(0, config.limits.shopName);
   const id = shopName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) + '-' + crypto.randomBytes(2).toString('hex');
-  db.tenants[id] = { id, name: shopName, email: em, pass: hash(String(password)) };
+  db.tenants[id] = { id, name: shopName, email: em, ...(ownerPhone ? { phone: ownerPhone } : {}), pass: hash(String(password)) };
   if (account) db.accounts['tenant:' + id] = account;
   if (demo) for (const p of Object.values(db.products)) if (p.tenantId === '*seed*') p.tenantId = id;
   save(); res.json({ id });

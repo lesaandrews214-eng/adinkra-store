@@ -15,6 +15,9 @@ test('loads backward-compatible operational defaults', () => {
   assert.deepEqual(config.map.defaultCenter, { latitude: 5.6037, longitude: -0.187 });
   assert.equal(config.map.searchCountry, 'gh');
   assert.equal(config.autoSettle, false);
+  assert.equal(config.notifications.enabled, false);
+  assert.equal(config.notifications.lettrApiUrl, 'https://app.lettr.com/api/emails');
+  assert.equal(config.notifications.textbeeApiUrl, 'https://api.textbee.dev/api/v1/gateway/send-sms');
 });
 
 test('parses configured operational values for runtime use', () => {
@@ -32,6 +35,12 @@ test('parses configured operational values for runtime use', () => {
     MAP_SEARCH_COUNTRY: 'CI',
     MAP_SEARCH_MIN_LENGTH: '3',
     MAP_SEARCH_MAX_LENGTH: '25',
+    NOTIFICATIONS_ENABLED: 'true',
+    LETTR_API_KEY: 'test-lettr-key',
+    LETTR_FROM_EMAIL: 'orders@example.com',
+    LETTR_FROM_NAME: 'Test Store',
+    TEXTBEE_API_KEY: 'test-textbee-key',
+    COUNTRY_CODE: 'GH',
     MAP_VIEW_URL_TEMPLATE: 'https://maps.example.invalid/?lat={lat}&lon={lon}&zoom={zoom}'
   });
 
@@ -47,6 +56,9 @@ test('parses configured operational values for runtime use', () => {
   assert.equal(config.map.searchCountry, 'ci');
   assert.equal(config.map.searchMaxLength, 25);
   assert.equal(config.map.viewUrlTemplate, 'https://maps.example.invalid/?lat={lat}&lon={lon}&zoom={zoom}');
+  assert.equal(config.notifications.enabled, true);
+  assert.equal(config.notifications.lettrFromEmail, 'orders@example.com');
+  assert.equal(config.notifications.textbeeApiKey, 'test-textbee-key');
 });
 
 test('rejects malformed, out-of-range, and inconsistent configuration', () => {
@@ -64,5 +76,7 @@ test('rejects malformed, out-of-range, and inconsistent configuration', () => {
   assert.throws(() => loadConfig({ MAP_SEARCH_MIN_INTERVAL_MS: '999' }), /must be between 1000 and/);
   assert.throws(() => loadConfig({ MAP_VIEW_URL_TEMPLATE: 'https://maps.example.invalid/' }), /must include/);
   assert.throws(() => loadConfig({ MAP_TILE_URL: 'https://maps.example.invalid/tiles.png' }), /must include/);
+  assert.throws(() => loadConfig({ NOTIFICATIONS_ENABLED: 'true' }), /NOTIFICATIONS_ENABLED=true requires/);
+  assert.throws(() => loadConfig({ NOTIFICATIONS_ENABLED: 'true', LETTR_API_KEY: 'key' }), /LETTR_FROM_EMAIL is required/);
   assert.throws(() => loadConfig({ MAP_TILE_URL: 'javascript:alert(1)' }), /valid HTTP\(S\) URL/);
 });

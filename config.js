@@ -8,6 +8,12 @@ const defaults = {
   AUTO_SETTLE: 'false',
   FREE_DELIVERY_THRESHOLD: '800',
   DELIVERY_OPTIONS_JSON: '{"accra":{"label":"Accra same day","fee":25},"region":{"label":"Other regions","fee":45,"note":"2 to 4 days"}}',
+  NOTIFICATIONS_ENABLED: 'false',
+  LETTR_API_URL: 'https://app.lettr.com/api/emails',
+  LETTR_FROM_EMAIL: '',
+  LETTR_FROM_NAME: 'Adinkra & Co.',
+  TEXTBEE_API_URL: 'https://api.textbee.dev/api/v1/gateway/send-sms',
+  NOTIFICATION_REQUEST_TIMEOUT_MS: '10000',
   SEED_PRODUCT_STOCK: '20',
   EGANOW_REQUEST_TIMEOUT_MS: '20000',
   EGANOW_TOKEN_CACHE_MS: '3300000',
@@ -147,10 +153,31 @@ export function loadConfig(env = process.env) {
   if (searchEvictIps > searchMaxTrackedIps) {
     throw new Error('MAP_SEARCH_EVICT_IPS cannot exceed MAP_SEARCH_MAX_TRACKED_IPS.');
   }
+  const notificationsEnabled = bool(env, 'NOTIFICATIONS_ENABLED');
+  const lettrApiKey = String(env.LETTR_API_KEY || '').trim();
+  const lettrFromEmail = String(env.LETTR_FROM_EMAIL || '').trim();
+  const textbeeApiKey = String(env.TEXTBEE_API_KEY || '').trim();
+  if (notificationsEnabled && !lettrApiKey && !textbeeApiKey) {
+    throw new Error('NOTIFICATIONS_ENABLED=true requires LETTR_API_KEY or TEXTBEE_API_KEY.');
+  }
+  if (notificationsEnabled && lettrApiKey && !lettrFromEmail) {
+    throw new Error('LETTR_FROM_EMAIL is required when LETTR_API_KEY is configured.');
+  }
 
   return {
     port: integer(env, 'PORT', 1, 65535),
     trustProxyHops: integer(env, 'TRUST_PROXY_HOPS', 0, 10),
+    notifications: {
+      enabled: bool(env, 'NOTIFICATIONS_ENABLED'),
+      lettrApiUrl: serviceUrl(env, 'LETTR_API_URL'),
+      lettrApiKey: String(env.LETTR_API_KEY || '').trim(),
+      lettrFromEmail: String(env.LETTR_FROM_EMAIL || '').trim(),
+      lettrFromName: String(env.LETTR_FROM_NAME || defaults.LETTR_FROM_NAME).trim(),
+      textbeeApiUrl: serviceUrl(env, 'TEXTBEE_API_URL'),
+      textbeeApiKey: String(env.TEXTBEE_API_KEY || '').trim(),
+      countryCode: String(env.COUNTRY_CODE || '').trim().toUpperCase(),
+      requestTimeoutMs: integer(env, 'NOTIFICATION_REQUEST_TIMEOUT_MS', 1, 300_000)
+    },
     dbPath: String(env.DB_PATH || defaults.DB_PATH),
     platformFeePercent: decimal(env, 'PLATFORM_FEE_PERCENT', 0, 100),
     autoSettle: bool(env, 'AUTO_SETTLE'),

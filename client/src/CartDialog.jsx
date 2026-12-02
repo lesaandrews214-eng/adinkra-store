@@ -54,6 +54,7 @@ export default function CartDialog({
   const [form, setForm] = useState({
     name: '',
     phone: '',
+    email: '',
     address: '',
     momoNumber: '',
     cardName: '',
@@ -189,6 +190,10 @@ export default function CartDialog({
       setError(t('invalidPhone'));
       return;
     }
+    if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
+      setError('Enter a valid email address or leave it blank.');
+      return;
+    }
     if (!selectedPartner?.paypartnerCode) {
       setError(t('paymentUnavailable'));
       return;
@@ -245,6 +250,7 @@ export default function CartDialog({
       customer: {
         name: form.name.trim(),
         phone: form.phone.trim(),
+        ...(form.email.trim() ? { email: form.email.trim().toLowerCase() } : {}),
         address: fulfillment === 'delivery' ? form.address.trim() : '',
         ...(fulfillment === 'delivery' ? { location: deliveryPoint } : {})
       },
@@ -434,6 +440,15 @@ export default function CartDialog({
                   value={form.phone}
                   onChange={event => updateForm('phone', event.target.value)}
                   required
+                />
+                <label htmlFor="checkout-email">Email <span className="dash-optional">Optional</span></label>
+                <input
+                  id="checkout-email"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="you@example.com"
+                  value={form.email}
+                  onChange={event => updateForm('email', event.target.value)}
                 />
 
                 {fulfillment === 'delivery' ? (

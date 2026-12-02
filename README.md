@@ -11,6 +11,19 @@ For frontend development, run the API in one terminal with `node --env-file=.env
 
 Operational settings in `.env.example` have validated defaults and can be overridden without code changes. This includes the listening port, database path, settlement defaults, delivery threshold/options, request and session timeouts, order/cart and upload limits, and map provider, map view, country restriction and rate limits. Values that affect storefront behavior are returned by the catalog API; dashboard form limits use the authenticated profile API. Existing saved delivery settings in `data/db.json` remain authoritative until changed in the admin dashboard.
 
+## SMS and email notifications
+
+Set `NOTIFICATIONS_ENABLED=true` and configure Lettr and/or TextBee credentials to enable transactional order updates:
+
+- Lettr uses `LETTR_API_KEY`, `LETTR_FROM_EMAIL`, `LETTR_FROM_NAME`, and `LETTR_API_URL`.
+- TextBee uses `TEXTBEE_API_KEY` and `TEXTBEE_API_URL`.
+- Customers can optionally provide an email at checkout and always supply a phone number for SMS.
+- Shop owners can store an optional SMS phone number when their shop is created.
+- A successful payment sends the customer confirmation and each affected shop a paid-order alert.
+- Delivery/pickup stage changes send customer status updates.
+
+Notification requests are best-effort and use the configured timeout. A notification-provider failure is logged and does not fail payment or fulfillment actions. Do not commit real API keys; keep them in the private `.env` or hosting provider environment variables.
+
 ## Running the platform (no code)
 - **You (platform admin):** sign in at `/dashboard.html` with the admin key. Create a shop for each owner (name, email, temporary password), optionally add the owner's Eganow payout account during shop setup, set delivery fees and the free-delivery level, configure the platform Eganow wallet destination, and transfer platform funds through Eganow. Mobile Money accounts are verified during setup; owners can also configure their payout account later.
 - **Shop owners:** sign in with email and password. Add, edit, hide and delete products, upload photos, change stock, see paid orders with delivery or pickup details and selected variants, move delivery orders through Packed, Dispatched and Delivered, and pickup orders through Ready for pickup and Collected. Configure the Eganow wallet destination for sales and, on the **Pickup location** tab, save the public address and map pin customers should visit. New products appear first in the public shop; the dashboard offers a preview link after saving. Use **Edit** on the Products tab to change existing products, including the emoji fallback shown when no photo is available. Add comma-separated sizes and colors to create selectable size/color combinations, each with its own stock; all combinations share the product price. Set a combination's stock to zero before removing its size/color options. Add an optional short description to show shoppers on the product card and detail view.

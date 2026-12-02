@@ -852,6 +852,7 @@ export function ShopsPage({ api, profile }) {
   const [addingAccount, setAddingAccount] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [account, setAccount] = useState({ paypartnerCode: '', accountNo: '', accountName: '' });
   const [demo, setDemo] = useState(false);
@@ -882,6 +883,7 @@ export function ShopsPage({ api, profile }) {
         body: {
           name,
           email,
+          phone,
           password,
           demo,
           account: addingAccount ? {
@@ -893,6 +895,7 @@ export function ShopsPage({ api, profile }) {
       });
       setName('');
       setEmail('');
+      setPhone('');
       setPassword('');
       setDemo(false);
       setAddingAccount(false);
@@ -913,6 +916,7 @@ export function ShopsPage({ api, profile }) {
           <div className="dash-form-grid">
             <label>Shop name<input maxLength={profile.limits.shopName} required value={name} onChange={event => setName(event.target.value)} /></label>
             <label>Owner email<input type="email" autoComplete="email" required value={email} onChange={event => setEmail(event.target.value)} /></label>
+            <label>Owner phone <span className="dash-optional">Optional</span><input type="tel" inputMode="tel" autoComplete="tel" value={phone} onChange={event => setPhone(event.target.value)} placeholder="024 000 0000" /><small className="dash-help">Used for paid-order TextBee SMS alerts.</small></label>
             <label>Temporary password<input type="password" autoComplete="new-password" minLength={8} required value={password} onChange={event => setPassword(event.target.value)} /><small className="dash-help">At least 8 characters. Send it to the owner privately.</small></label>
           </div>
           <label className="dash-checkbox"><input type="checkbox" checked={addingAccount} onChange={event => setAddingAccount(event.target.checked)} />Add an Eganow payout account now</label>
@@ -942,7 +946,7 @@ export function ShopsPage({ api, profile }) {
             {shops.map(shop => (
               <article className="dash-shop-row" key={shop.id}>
                 <span className="dash-shop-avatar" aria-hidden="true">{shop.name.trim().slice(0, 1).toUpperCase()}</span>
-                <div><h3>{shop.name}</h3><p>{shop.email}</p></div>
+                <div><h3>{shop.name}</h3><p>{shop.email}</p>{shop.phone && <p>SMS: {shop.phone}</p>}</div>
                 <div className="dash-shop-account"><span className="dash-detail-label">Eganow account</span><strong>{shop.account ? `${shop.account.accountName} · ${shop.account.accountNo}` : 'Not set'}</strong></div>
               </article>
             ))}
